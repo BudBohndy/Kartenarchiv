@@ -53,9 +53,14 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
 <dialog id="dForm"><form method="dialog" id="form">
   <b id="fTitle">Karte</b>
   <div class="bar">
-    <label class="btn" style="margin:0">📷 Foto / Scan<input id="fPhoto" type="file" accept="image/*" capture="environment" hidden></label>
-    <button type="button" id="fOcr">Text erkennen</button>
+    <label class="btn" style="margin:0">📷 Kamera<input id="fCam" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="btn" style="margin:0">🖼 Galerie<input id="fGal" type="file" accept="image/*" hidden></label>
   </div>
+  <div class="bar">
+    <button type="button" id="fOcr">Text erkennen</button>
+    <label class="btn" style="margin:0">Rückseite scannen<input id="fBack" type="file" accept="image/*" hidden></label>
+  </div>
+  <div class="m" style="margin-top:6px">Tipp: Die Rückseite hat meist gut lesbaren Text (Name, Nummer, Jahr). „Rückseite scannen“ nutzt sie nur zur Texterkennung, gespeichert wird sie nicht.</div>
   <img id="fPrev" class="big" hidden alt="">
   <div id="ocrOut" class="m"></div>
   <label>Name / Spieler / Motiv</label><input id="fName" required>
@@ -112,7 +117,7 @@ const activeUrl = (q) => 'https://www.ebay.de/sch/i.html?_nkw=' + enc(q) + '&_sa
 const money = (v, cur) => (v == null ? '–' : v.toLocaleString('de-DE', { style: 'currency', currency: cur || 'EUR' }));
 const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
-function shrink(file, max = 900) {
+function shrink(file, max = 900, q = 0.8) {
   return new Promise((res, rej) => {
     const img = new Image();
     const u = URL.createObjectURL(file);
@@ -123,7 +128,7 @@ function shrink(file, max = 900) {
       c.height = Math.round(img.height * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(u);
-      res(c.toDataURL('image/jpeg', 0.8));
+      res(c.toDataURL('image/jpeg', q));
     };
     img.onerror = rej;
     img.src = u;
@@ -196,6 +201,7 @@ function cardHtml(c) {
 function openForm(c) {
   editing = c || null;
   photoData = c ? c.photo || null : null;
+  ocrSource = null;
   $('#fTitle').textContent = c ? 'Karte bearbeiten' : view === 'wish' ? 'Neuer Wunsch' : 'Neue Karte';
   const v = c || {};
   $('#fName').value = v.name || '';
@@ -216,17 +222,67 @@ function openForm(c) {
   $('#dForm').showModal();
 }
 
-$('#fPhoto').onchange = async (e) => {
+let ocrSource = null; // hochauflösende Kopie, nur für die Texterkennung
+
+async function pickPhoto(e) {
   const f = e.target.files[0];
   if (!f) return;
   photoData = await shrink(f);
+  ocrSource = await shrink(f, 2000, 0.92);
   $('#fPrev').src = photoData;
   $('#fPrev').hidden = false;
   e.target.value = '';
+}
+$('#fCam').onchange = pickPhoto;
+$('#fGal').onchange = pickPhoto;
+$('#fBack').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  ocrSource = await shrink(f, 2000, 0.92);
+  e.target.value = '';
+  runOcr();
 };
 
-$('#fOcr').onclick = async () => {
-  if (!photoData) return alert('Erst ein Foto aufnehmen.');
+// Graustufen + Kontrast strecken + vergrößern: hilft der Texterkennung bei glänzenden Karten
+function prep(src) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onerror = rej;
+    im.onload = () => {
+      const k = 2200 / Math.max(im.width, im.height);
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k);
+      c.height = Math.round(im.height * k);
+      const x = c.getContext('2d');
+      x.drawImage(im, 0, 0, c.width, c.height);
+      const d = x.getImageData(0, 0, c.width, c.height);
+      const p = d.data;
+      const hist = new Array(256).fill(0);
+      for (let i = 0; i < p.length; i += 4) {
+        const g = (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) | 0;
+        p[i] = g;
+        hist[g]++;
+      }
+      const n = p.length / 4;
+      let lo = 0, hi = 255, s = 0;
+      while (lo < 255 && (s += hist[lo]) < n * 0.02) lo++;
+      s = 0;
+      while (hi > 0 && (s += hist[hi]) < n * 0.02) hi--;
+      const range = Math.max(1, hi - lo);
+      for (let i = 0; i < p.length; i += 4) {
+        const v = Math.max(0, Math.min(255, (((p[i] - lo) * 255) / range) | 0));
+        p[i] = p[i + 1] = p[i + 2] = v;
+      }
+      x.putImageData(d, 0, 0);
+      res(c);
+    };
+    im.src = src;
+  });
+}
+
+async function runOcr() {
+  const src = ocrSource || photoData;
+  if (!src) return alert('Erst ein Foto aufnehmen oder auswählen.');
   const out = $('#ocrOut');
   out.textContent = 'Erkenne Text … (beim ersten Mal wird die Erkennung geladen)';
   try {
@@ -238,20 +294,28 @@ $('#fOcr').onclick = async () => {
         s.onerror = no;
         document.head.appendChild(s);
       });
-    const r = await Tesseract.recognize(photoData, 'eng+deu');
+    const img = await prep(src);
+    const worker = await Tesseract.createWorker('eng+deu');
+    await worker.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });
+    const r = await worker.recognize(img);
+    await worker.terminate();
     const text = r.data.text;
     const y = text.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
     if (y && !$('#fYear').value) $('#fYear').value = y[1];
-    const n = text.match(/(?:#|No\.?\s?)\s?(\d{1,4})\b/i);
+    const n = text.match(/(?:#|No\.?\s?)\s?(\d{1,4})\b/i) || text.match(/^\s*(\d{1,4})\s*$/m);
     if (n && !$('#fNum').value) $('#fNum').value = n[1];
-    const lines = [...new Set(text.split('\n').map((l) => l.trim()).filter((l) => l.length > 3))].slice(0, 12);
-    out.innerHTML = 'Tippe eine Zeile, um sie als Name zu übernehmen:<br>' +
-      lines.map((l) => `<span class="chip" data-l="${esc(l)}">${esc(l)}</span>`).join('');
+    const brand = text.match(/topps|panini|upper deck|fleer|donruss|leaf|score|skybox|bowman|prizm|chrome/i);
+    if (brand && !$('#fSet').value) $('#fSet').value = brand[0].replace(/\b\w/g, (m) => m.toUpperCase());
+    const lines = [...new Set(text.split('\n').map((l) => l.trim()).filter((l) => l.length > 3 && (l.match(/[A-Za-zÄÖÜäöüß0-9]/g) || []).length / l.length > 0.6))].slice(0, 14);
+    out.innerHTML = lines.length
+      ? 'Tippe eine Zeile, um sie als Name zu übernehmen:<br>' + lines.map((l) => `<span class="chip" data-l="${esc(l)}">${esc(l)}</span>`).join('')
+      : 'Kein brauchbarer Text erkannt. Versuche die Rückseite oder ein schärferes Foto bei gutem Licht.';
     out.querySelectorAll('[data-l]').forEach((el) => (el.onclick = () => ($('#fName').value = el.dataset.l)));
   } catch (e) {
     out.textContent = 'Texterkennung nicht möglich (Internet nötig). Bitte manuell eintragen.';
   }
-};
+}
+$('#fOcr').onclick = runOcr;
 
 $('#form').onsubmit = async (e) => {
   e.preventDefault();
