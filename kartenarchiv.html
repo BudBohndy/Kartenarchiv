@@ -76,7 +76,7 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
   <div class="row"><div><label>Set</label><input id="fSet" placeholder="z. B. Topps Chrome"></div><div><label>Jahr</label><input id="fYear" inputmode="numeric"></div></div>
   <div class="row"><div><label>Nummer</label><input id="fNum"></div>
   <div><label>Kategorie</label><select id="fCat"><option>Sport</option><option>Film</option><option>Serie</option><option>Sonstige</option></select></div></div>
-  <label>Variante / Parallel (z. B. Gold, Crystal Silver)</label><input id="fVar">
+  <label>Variante / Parallel (z. B. Gold, Crystal Silver)</label><input id="fVar" list="vars"><datalist id="vars"></datalist>
   <label>Kartencode (Code, Barcode, Seriennummer)</label><input id="fCode">
   <div class="row"><div><label>Zustand / Grading</label><input id="fCond" list="conds" placeholder="Raw, PSA 9 …"><datalist id="conds"><option>Raw</option><option>Near Mint</option><option>PSA 10</option><option>PSA 9</option><option>BGS 9.5</option></datalist></div><div><label>Anzahl</label><input id="fQty" type="number" min="1" value="1"></div></div>
   <div class="row"><div><label>Kaufpreis (€)</label><input id="fBuy" type="number" step="0.01"></div><div><label>Wunschpreis (€)</label><input id="fTarget" type="number" step="0.01"></div></div>
@@ -220,6 +220,15 @@ function cardHtml(c) {
 }
 
 // ---------- Formular ----------
+function refreshVars() {
+  const k = setKey({ year: $('#fYear').value.trim(), set: $('#fSet').value.trim() });
+  const s = sets.find((x) => x.key === k);
+  const vs = s && s.checklist ? [...new Set(s.checklist.map((x) => x.variant).filter(Boolean))].slice(0, 400) : [];
+  $('#vars').innerHTML = vs.map((v) => `<option value="${esc(v)}">`).join('');
+}
+$('#fYear').oninput = refreshVars;
+$('#fSet').oninput = refreshVars;
+
 function openForm(c, pre) {
   editing = c || null;
   photoData = c ? c.photo || null : null;
@@ -244,6 +253,7 @@ function openForm(c, pre) {
   $('#fNotes').value = v.notes || '';
   $('#ocrOut').innerHTML = '';
   updatePrev();
+  refreshVars();
   $('#dForm').showModal();
 }
 
@@ -659,46 +669,75 @@ function parsePdfLines(lines) {
   return [...map.values()];
 }
 
-// Excel/CSV: Kopfzeile suchen (Nummer, Name, Set, Parallel, Auflage), sonst Spalte 1 = Nummer, Spalte 2 = Name
+// Excel/CSV: erkennt Kopfzeile (Nummer/Checklist, Name, Subset, Foil, Parallel, Auflage) und
+// "Parallel-Matrizen" (je Farbe eine Spalte mit der Auflage). Ohne Kopfzeile wird die Spalte mit den Codes gesucht.
 async function sheetEntries(file) {
   await loadLib(XLSXJS);
   const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
   const out = [];
+  const txt = (v) => String(v ?? '').trim();
+  const isNum = (v) => (typeof v === 'number' ? v > 0 : /^\d+$/.test(txt(v)) && +txt(v) > 0);
+  const NUM = /^(card\s*(#|no\.?|number|nr\.?|id)|number|no\.?|#|nr\.?|checklist(\s*(#|no\.?|number))?|code)$/;
+  const SKIP = /^(mem|memorabilia|base|type|rookie|rc|auto|autograph|notes?|year|qty|quantity|price|value|count|total)$/;
+  const codeRe = /^[A-Z0-9]{1,8}-[A-Z0-9]+$/i;
   for (const sn of wb.SheetNames) {
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
     const sheetGroup = wb.SheetNames.length > 1 ? sn : '';
-    let h = -1;
-    let col = {};
-    for (let i = 0; i < Math.min(rows.length, 20); i++) {
-      const cs = rows[i].map((c) => String(c).trim().toLowerCase());
-      const n = cs.findIndex((c) => /^(card\s*(#|no\.?|number|nr\.?)|number|no\.?|#|nr\.?)$/.test(c));
+    let col = null;
+    let start = 0;
+    let loose = false;
+    for (let i = 0; i < Math.min(rows.length, 20) && !col; i++) {
+      const cs = rows[i].map((c) => txt(c).toLowerCase());
+      const n = cs.findIndex((c) => NUM.test(c));
       const nm = cs.findIndex((c) => /(player|name|character|subject|description|athlete|title)/.test(c) && !/(set|team|parallel)/.test(c));
-      if (n >= 0 && nm >= 0) {
-        h = i;
-        col = {
-          n, nm,
-          v: cs.findIndex((c) => /(parallel|variation|variant)/.test(c)),
-          g: cs.findIndex((c) => /^(set|subset|insert|program|card set|series)/.test(c)),
-          c: cs.findIndex((c) => /(print|run|copies|serial|numbered)/.test(c)),
-          x: cs.findIndex((c) => /(team|club|studio|actor|role)/.test(c)),
-        };
-        break;
+      if (n < 0 || nm < 0) continue;
+      const f = (re) => cs.findIndex((c) => re.test(c));
+      col = { n, nm, v: f(/(parallel|variation|variant)/), foil: f(/^(foil|finish|family|surface)$/), cp: f(/(print|run|copies|serial|numbered)/), x: f(/(team|club|studio|actor|role)/), mem: f(/^(mem|memorabilia)$/), sub: f(/^(subset|insert|program|series|card set)/), set: f(/^set$/), par: [] };
+      const used = new Set(Object.values(col).filter((x) => typeof x === 'number' && x >= 0));
+      for (let c = 0; c < cs.length; c++) {
+        if (used.has(c) || !cs[c] || SKIP.test(cs[c])) continue;
+        if (rows.slice(i + 1, i + 500).some((r) => isNum(r[c]))) col.par.push({ i: c, name: txt(rows[i][c]) });
+      }
+      start = i + 1;
+    }
+    if (!col) {
+      // keine Kopfzeile: Spalte suchen, in der überwiegend Codes wie "MA-AP1" stehen
+      const sample = rows.slice(0, 200);
+      const width = Math.max(0, ...sample.map((r) => r.length));
+      let cc = -1;
+      for (let c = 0; c < width && cc < 0; c++) {
+        const vals = sample.map((r) => txt(r[c])).filter(Boolean);
+        if (vals.length >= 3 && vals.filter((v) => codeRe.test(v)).length / vals.length > 0.6) cc = c;
+      }
+      if (cc >= 1) {
+        start = rows.findIndex((r) => codeRe.test(txt(r[cc])));
+        const hdr = start > 0 ? rows[start - 1] : [];
+        const first = rows[start];
+        const foil = cc + 1 < first.length && txt(first[cc + 1]) && !isNum(first[cc + 1]) ? cc + 1 : -1;
+        col = { n: cc, nm: cc - 1, v: -1, foil, cp: -1, x: -1, mem: -1, sub: cc >= 2 && !isNum(first[cc - 2]) ? cc - 2 : -1, set: -1, par: [] };
+        for (let c = (foil >= 0 ? foil : cc) + 1; c < width; c++)
+          if (rows.slice(start, start + 500).some((r) => isNum(r[c]))) col.par.push({ i: c, name: txt(hdr[c]) || 'Spalte ' + (c + 1) });
+        loose = true;
+      } else {
+        col = { n: 0, nm: 1, v: -1, foil: -1, cp: -1, x: -1, mem: -1, sub: -1, set: -1, par: [] };
+        loose = true;
       }
     }
-    for (let i = h + 1; i < rows.length; i++) {
+    const setVals = col.set >= 0 ? new Set(rows.slice(start, start + 300).map((r) => txt(r[col.set]))) : null;
+    const useSet = setVals && setVals.size > 1;
+    for (let i = start; i < rows.length; i++) {
       const r = rows[i];
-      let n, name, e;
-      if (h >= 0) {
-        n = String(r[col.n]).trim();
-        name = String(r[col.nm]).trim();
-        e = { n, name, variant: col.v >= 0 ? String(r[col.v]).trim() : '', copies: col.c >= 0 ? parseInt(String(r[col.c]).replace(/\D/g, ''), 10) || null : null, group: col.g >= 0 ? String(r[col.g]).trim() : sheetGroup, extra: col.x >= 0 ? String(r[col.x]).trim() : '' };
-      } else {
-        n = String(r[0]).trim();
-        name = String(r[1]).trim();
-        if (!CODE.test(n)) continue;
-        e = { n, name, variant: '', copies: null, group: sheetGroup, extra: '' };
-      }
-      if (n && name) out.push(e);
+      const n = txt(r[col.n]);
+      const name = txt(r[col.nm]);
+      if (!n || !name) continue;
+      if (loose && !(CODE.test(n) || codeRe.test(n))) continue;
+      const group = col.sub >= 0 ? txt(r[col.sub]) : useSet ? txt(r[col.set]) : sheetGroup;
+      let extra = col.x >= 0 ? txt(r[col.x]) : '';
+      if (col.mem >= 0 && /^(yes|y|true|1)$/i.test(txt(r[col.mem]))) extra = extra ? extra + ' · Mem' : 'Mem';
+      const pre = [col.foil >= 0 ? txt(r[col.foil]) : '', col.v >= 0 ? txt(r[col.v]) : ''].filter(Boolean);
+      const nums = col.par.filter((p) => isNum(r[p.i]));
+      if (nums.length) for (const p of nums) out.push({ n, name, variant: [...pre, p.name].join(' '), copies: Number(txt(r[p.i])) || null, group, extra });
+      else out.push({ n, name, variant: pre.join(' '), copies: col.cp >= 0 ? parseInt(txt(r[col.cp]).replace(/\D/g, ''), 10) || null : null, group, extra });
     }
   }
   return out;
