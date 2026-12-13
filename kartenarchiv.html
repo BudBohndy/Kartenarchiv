@@ -550,7 +550,6 @@ function setModel() {
   return [...m.values()].map((e) => {
     e.cfg = sets.find((s) => s.key === e.key) || {};
     if (e.cfg.checklist && e.cfg.checklist.length) e.list = e.cfg.checklist;
-    else if (e.cfg.total > 0) e.list = Array.from({ length: e.cfg.total }, (_, i) => ({ n: String(i + 1), name: '' }));
     else e.list = [];
     e.have = 0;
     for (const x of e.list) if (matchCard(e, x)) e.have++;
@@ -771,7 +770,7 @@ function renderSets(term) {
         const t = e.list.length;
         const pct = t ? Math.round((e.have * 100) / t) : 0;
         return `<div class="card" data-set="${esc(e.key)}" style="display:block"><div class="t">${esc(e.title)}</div>
-          <div class="m">${t ? `${e.have} / ${t.toLocaleString('de-DE')} Einträge (${pct} %)` : `${e.count} Karten erfasst · Gesamtzahl oder Checklist fehlt`}</div>
+          <div class="m">${t ? `${e.have} / ${t.toLocaleString('de-DE')} Einträge (${pct} %)` : `${e.count} Karten erfasst · noch keine Checklist (Datei laden)`}</div>
           ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div>`;
       }).join('')
     : '<div class="empty">Noch keine Sets.<br>Lege eins an oder erfasse Karten mit Jahr und Set.</div>');
@@ -787,7 +786,7 @@ function showSet(key) {
   const pct = t ? Math.round((e.have * 100) / t) : 0;
   const rich = cl.some((x) => x.variant || x.copies || x.group || x.extra) || t > 400;
   const saveCfg = async (patch) => {
-    await putSet({ key: e.key, title: e.title, set: e.set, year: e.year, total: e.cfg.total ?? null, checklist: cl, ...patch });
+    await putSet({ key: e.key, title: e.title, set: e.set, year: e.year, checklist: cl, ...patch });
     sets = await getAllSets();
     render();
     showSet(key);
@@ -796,13 +795,10 @@ function showSet(key) {
     <h3 style="margin:0 0 4px">${esc(e.title)}</h3>
     <div class="m">${t ? `${e.have} von ${t.toLocaleString('de-DE')} Einträgen · ${(t - e.have).toLocaleString('de-DE')} fehlen` : `${e.count} Karten erfasst`}</div>
     ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}
-    <label>Gesamtzahl (nur ohne Checklist: erzeugt die Nummern 1 bis N)</label>
-    <div class="row"><input id="sTotal" type="number" min="0" value="${e.cfg.total ?? ''}" ${cl.length ? 'disabled' : ''}><button id="sTotalSave" ${cl.length ? 'disabled' : ''}>Speichern</button></div>
-    <label>Checklist einfügen${cl.length ? ` (aktuell ${cl.length.toLocaleString('de-DE')} Einträge)` : ''}</label>
-    <textarea id="sList" style="min-height:80px" placeholder="Tabelle von einer Checklist-Seite einfügen (Name, Nummer, Card Set, Copies) oder pro Zeile: Nummer Name"></textarea>
-    <div class="bar"><label class="btn" style="margin:0">📂 Datei laden<input id="sFile" type="file" accept=".pdf,.xls,.xlsx,.xlsm,.ods,.csv,.tsv,.txt,text/*,application/pdf" hidden></label></div>
-    <div class="m" id="sMsg" style="margin:6px 0">PDF, Excel, CSV oder Text direkt laden, z. B. die Checklists von topps.com.</div>
-    <div class="bar"><button class="pri" id="sAppend">Anhängen</button><button id="sReplace">Ersetzen</button>${cl.length ? '<button class="dng" id="sClear">Checklist löschen</button>' : ''}<a class="btn" id="sFind" target="_blank" rel="noopener">Checklist suchen ↗</a></div>
+    ${t ? '' : '<div class="m" style="margin:10px 0">Noch keine Checklist. Lade eine Datei (PDF, Excel oder CSV), z. B. von topps.com. Die Anzahl ergibt sich aus den Einträgen.</div>'}
+    <div class="bar"><label class="btn" style="margin:0">📂 Checklist-Datei laden<input id="sFile" type="file" accept=".pdf,.xls,.xlsx,.xlsm,.ods,.csv,.tsv,.txt,text/*,application/pdf" hidden></label><a class="btn" id="sFind" target="_blank" rel="noopener">Checklist suchen ↗</a>${cl.length ? '<button class="dng" id="sClear">Checklist löschen</button>' : ''}</div>
+    <div class="m" id="sMsg" style="margin:6px 0"></div>
+    <div class="bar" id="sApply" style="display:none">${cl.length ? '<button class="pri" id="sAppend">Anhängen</button><button id="sReplace">Ersetzen</button>' : '<button class="pri" id="sReplace">Übernehmen</button>'}<button id="sDiscard">Verwerfen</button></div>
     ${t ? `<div class="row" style="margin-top:14px"><input id="sFilter" type="search" placeholder="Filter: Name, Nummer, Variante"><select id="sMode"><option value="all">Alle</option><option value="missing">Fehlend</option><option value="have">Vorhanden</option></select></div>
     <div class="m" id="sInfo" style="margin:8px 0"></div>
     <div id="sGrid"></div>
@@ -810,40 +806,37 @@ function showSet(key) {
     <div class="bar"><button id="sClose">Schließen</button></div>`;
   $('#sFind').href = 'https://www.google.com/search?q=' + enc(e.title + ' checklist');
   $('#sClose').onclick = () => $('#dSet').close();
+  let pending = null;
   $('#sFile').onchange = async (ev) => {
     const f = ev.target.files[0];
     ev.target.value = '';
     if (!f) return;
     const msg = $('#sMsg');
+    pending = null;
+    $('#sApply').style.display = 'none';
     msg.textContent = 'Lese ' + f.name + ' … (große Dateien dauern einen Moment)';
     try {
       const list = await importFile(f);
-      if (!list.length) { msg.textContent = 'In ' + f.name + ' wurden keine Karten erkannt. Du kannst die Nummern und Namen auch von Hand in das Feld darunter einfügen.'; return; }
-      $('#sList').value = toTsv(list);
+      if (!list.length) { msg.textContent = 'In ' + f.name + ' wurden keine Karten erkannt. Schick mir die Datei, dann passe ich die Erkennung an.'; return; }
+      pending = list;
       const groups = [...new Set(list.map((x) => x.group).filter(Boolean))];
-      msg.innerHTML = '<b>' + list.length.toLocaleString('de-DE') + ' Einträge erkannt</b> in ' + esc(f.name) + (groups.length ? ' (' + groups.length + ' Gruppen, z. B. ' + esc(groups.slice(0, 3).join(', ')) + ')' : '') + '. Beispiel: ' + esc(list[0].name + ' · ' + list[0].n) + '. Wenn das passt, tippe auf „Anhängen“.';
+      msg.innerHTML = '<b>' + list.length.toLocaleString('de-DE') + ' Einträge erkannt</b> in ' + esc(f.name) + (groups.length ? ' (' + groups.length + ' Gruppen, z. B. ' + esc(groups.slice(0, 3).join(', ')) + ')' : '') + '. Beispiel: ' + esc(list[0].name + ' · ' + list[0].n) + '. Wenn das passt, bestätige unten.';
+      $('#sApply').style.display = 'flex';
     } catch (err) {
       msg.textContent = 'Fehler beim Lesen: ' + err.message;
     }
   };
-  $('#sTotalSave').onclick = () => saveCfg({ total: parseInt($('#sTotal').value, 10) || null });
-  const parsed = () => {
-    const p = parseChecklist($('#sList').value);
-    if (!p.length) alert('Keine Karten erkannt. Bitte Tabelle oder Zeilen „Nummer Name“ einfügen.');
-    return p;
-  };
-  $('#sAppend').onclick = async () => {
-    const p = parsed();
-    if (!p.length) return;
-    const merged = mergeList(cl, p);
+  $('#sDiscard').onclick = () => { pending = null; $('#sApply').style.display = 'none'; $('#sMsg').textContent = ''; };
+  if ($('#sAppend')) $('#sAppend').onclick = async () => {
+    if (!pending) return;
+    const merged = mergeList(cl, pending);
     await saveCfg({ checklist: merged });
     alert(merged.length - cl.length + ' neue Einträge hinzugefügt.');
   };
   $('#sReplace').onclick = async () => {
-    const p = parsed();
-    if (!p.length) return;
+    if (!pending) return;
     if (cl.length && !confirm('Bestehende Checklist (' + cl.length + ' Einträge) ersetzen?')) return;
-    await saveCfg({ checklist: mergeList([], p) });
+    await saveCfg({ checklist: mergeList([], pending) });
   };
   if ($('#sClear')) $('#sClear').onclick = () => confirm('Checklist wirklich löschen?') && saveCfg({ checklist: [] });
   if (t) {
