@@ -39,34 +39,45 @@ label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 .off a{color:var(--tx);text-decoration:none;flex:1}
 .empty{text-align:center;color:var(--mut);padding:40px 10px}
 a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;color:var(--tx);text-decoration:none}
+.prog{height:6px;background:var(--line);border-radius:3px;margin-top:6px}.prog>i{display:block;height:100%;background:var(--ok);border-radius:3px}
+.grid{display:flex;flex-wrap:wrap;gap:6px}.num{min-width:44px;text-align:center;padding:6px 8px;border-radius:8px;border:1px solid var(--line);color:var(--mut);font-size:14px;cursor:pointer}.num.has{border-color:var(--ok);color:var(--ok);font-weight:600}
 </style>
 </head>
 <body>
 <header>
   <h1><span>Kartenarchiv</span><button id="menu" aria-label="Menü">⋯</button></h1>
   <input id="q" type="search" placeholder="Suchen (Name, Set, Jahr, Nr.)">
-  <div class="tabs"><button id="tColl" class="on">Sammlung</button><button id="tWish">Wunschliste</button></div>
+  <div class="tabs"><button id="tColl" class="on">Sammlung</button><button id="tWish">Wunschliste</button><button id="tSets">Sets</button></div>
 </header>
 <main id="list"></main>
 <button class="fab pri" id="add" aria-label="Karte hinzufügen">+</button>
 
 <dialog id="dForm"><form method="dialog" id="form">
   <b id="fTitle">Karte</b>
-  <div class="bar">
+  <div class="m" style="margin-top:8px">Vorderseite</div>
+  <div class="bar" style="margin-top:4px">
     <label class="btn" style="margin:0">📷 Kamera<input id="fCam" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="btn" style="margin:0">🖼 Galerie<input id="fGal" type="file" accept="image/*" hidden></label>
   </div>
+  <div class="m" style="margin-top:10px">Rückseite (optional)</div>
+  <div class="bar" style="margin-top:4px">
+    <label class="btn" style="margin:0">📷 Kamera<input id="fCamB" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="btn" style="margin:0">🖼 Galerie<input id="fGalB" type="file" accept="image/*" hidden></label>
+    <button type="button" id="fBackDel" hidden>Entfernen</button>
+  </div>
   <div class="bar">
     <button type="button" id="fOcr">Text erkennen</button>
-    <label class="btn" style="margin:0">Rückseite scannen<input id="fBack" type="file" accept="image/*" hidden></label>
+    <label class="btn" style="margin:0">Code scannen<input id="fCodeScan" type="file" accept="image/*" hidden></label>
   </div>
-  <div class="m" style="margin-top:6px">Tipp: Die Rückseite hat meist gut lesbaren Text (Name, Nummer, Jahr). „Rückseite scannen“ nutzt sie nur zur Texterkennung, gespeichert wird sie nicht.</div>
-  <img id="fPrev" class="big" hidden alt="">
+  <div class="m" style="margin-top:6px">Tipp: Die Texterkennung nutzt die Rückseite, sobald eine vorhanden ist. „Code scannen“ liest Barcodes und QR-Codes aus einem Foto.</div>
+  <div class="row" style="margin-top:8px"><img id="fPrev" class="big" hidden alt=""><img id="fPrevB" class="big" hidden alt=""></div>
   <div id="ocrOut" class="m"></div>
   <label>Name / Spieler / Motiv</label><input id="fName" required>
   <div class="row"><div><label>Set</label><input id="fSet" placeholder="z. B. Topps Chrome"></div><div><label>Jahr</label><input id="fYear" inputmode="numeric"></div></div>
   <div class="row"><div><label>Nummer</label><input id="fNum"></div>
   <div><label>Kategorie</label><select id="fCat"><option>Sport</option><option>Film</option><option>Serie</option><option>Sonstige</option></select></div></div>
+  <label>Variante / Parallel (z. B. Gold, Crystal Silver)</label><input id="fVar">
+  <label>Kartencode (Code, Barcode, Seriennummer)</label><input id="fCode">
   <div class="row"><div><label>Zustand / Grading</label><input id="fCond" list="conds" placeholder="Raw, PSA 9 …"><datalist id="conds"><option>Raw</option><option>Near Mint</option><option>PSA 10</option><option>PSA 9</option><option>BGS 9.5</option></datalist></div><div><label>Anzahl</label><input id="fQty" type="number" min="1" value="1"></div></div>
   <div class="row"><div><label>Kaufpreis (€)</label><input id="fBuy" type="number" step="0.01"></div><div><label>Wunschpreis (€)</label><input id="fTarget" type="number" step="0.01"></div></div>
   <div class="row"><div><label>Marktpreis (€, selbst ermittelt)</label><input id="fMkt" type="number" step="0.01"></div><div><label>Stand</label><input id="fMktDate" type="date"></div></div>
@@ -75,6 +86,8 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
 </form></dialog>
 
 <dialog id="dDet"><div id="det"></div></dialog>
+
+<dialog id="dSet"><div id="setBody"></div></dialog>
 
 <dialog id="dMenu"><div>
   <b>Einstellungen & Daten</b>
@@ -94,8 +107,11 @@ const enc = encodeURIComponent;
 let db;
 const openDb = () =>
   new Promise((res, rej) => {
-    const r = indexedDB.open('kartenarchiv', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('cards', { keyPath: 'id' });
+    const r = indexedDB.open('kartenarchiv', 2);
+    r.onupgradeneeded = () => {
+      if (!r.result.objectStoreNames.contains('cards')) r.result.createObjectStore('cards', { keyPath: 'id' });
+      if (!r.result.objectStoreNames.contains('sets')) r.result.createObjectStore('sets', { keyPath: 'key' });
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
@@ -104,14 +120,18 @@ const wrap = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result
 const getAll = () => wrap(store('readonly').getAll());
 const putCard = (c) => wrap(store('readwrite').put(c));
 const delCard = (id) => wrap(store('readwrite').delete(id));
+const sstore = (m) => db.transaction('sets', m).objectStore('sets');
+const getAllSets = () => wrap(sstore('readonly').getAll());
+const putSet = (s) => wrap(sstore('readwrite').put(s));
 
 let cards = [];
+let sets = [];
 let view = 'coll';
 let editing = null;
 let photoData = null;
 
 // ---------- Hilfen ----------
-const queryOf = (c) => [c.year, c.set, c.name, c.number].filter(Boolean).join(' ');
+const queryOf = (c) => [c.year, c.set, c.name, c.number, c.variant].filter(Boolean).join(' ');
 const soldUrl = (q) => 'https://www.ebay.de/sch/i.html?_nkw=' + enc(q) + '&LH_Sold=1&LH_Complete=1&_sacat=0';
 const activeUrl = (q) => 'https://www.ebay.de/sch/i.html?_nkw=' + enc(q) + '&_sacat=0';
 const money = (v, cur) => (v == null ? '–' : v.toLocaleString('de-DE', { style: 'currency', currency: cur || 'EUR' }));
@@ -156,11 +176,13 @@ function stats(items) {
 function render() {
   const term = $('#q').value.trim().toLowerCase();
   const wish = view === 'wish';
-  $('#tColl').classList.toggle('on', !wish);
+  $('#tColl').classList.toggle('on', view === 'coll');
   $('#tWish').classList.toggle('on', wish);
+  $('#tSets').classList.toggle('on', view === 'sets');
+  if (view === 'sets') return renderSets(term);
   const rows = cards
     .filter((c) => !!c.wish === wish)
-    .filter((c) => !term || [c.name, c.set, c.year, c.number, c.category, c.condition].join(' ').toLowerCase().includes(term))
+    .filter((c) => !term || [c.name, c.set, c.year, c.number, c.variant, c.code, c.category, c.condition].join(' ').toLowerCase().includes(term))
     .sort((a, b) => b.createdAt - a.createdAt);
   let head = '';
   if (!wish && rows.length) {
@@ -194,20 +216,24 @@ function cardHtml(c) {
     lc && `<span class="chip ${hit ? 'hit' : ''}">eBay: ${lc.n} Angebote${lc.min != null ? ' ab ' + money(lc.min, lc.cur) : ''}</span>`,
   ].filter(Boolean).join('');
   return `<div class="card" data-id="${c.id}">${c.photo ? `<img src="${c.photo}" alt="">` : '<div class="ph"></div>'}
-  <div><div class="t">${esc(c.name)}</div><div class="m">${esc([c.year, c.set, c.number && '#' + c.number].filter(Boolean).join(' · '))}</div><div>${chips}</div></div></div>`;
+  <div><div class="t">${esc(c.name)}</div><div class="m">${esc([c.year, c.set, c.number && '#' + c.number, c.variant].filter(Boolean).join(' · '))}</div><div>${chips}</div></div></div>`;
 }
 
 // ---------- Formular ----------
-function openForm(c) {
+function openForm(c, pre) {
   editing = c || null;
   photoData = c ? c.photo || null : null;
-  ocrSource = null;
+  photoBack = c ? c.photoBack || null : null;
+  ocrFront = null;
+  ocrBack = null;
   $('#fTitle').textContent = c ? 'Karte bearbeiten' : view === 'wish' ? 'Neuer Wunsch' : 'Neue Karte';
-  const v = c || {};
+  const v = c || pre || {};
   $('#fName').value = v.name || '';
   $('#fSet').value = v.set || '';
   $('#fYear').value = v.year || '';
   $('#fNum').value = v.number || '';
+  $('#fCode').value = v.code || '';
+  $('#fVar').value = v.variant || '';
   $('#fCat').value = v.category || 'Sport';
   $('#fCond').value = v.condition || '';
   $('#fQty').value = v.qty || 1;
@@ -217,30 +243,55 @@ function openForm(c) {
   $('#fMktDate').value = v.marketDate || '';
   $('#fNotes').value = v.notes || '';
   $('#ocrOut').innerHTML = '';
-  $('#fPrev').hidden = !photoData;
-  if (photoData) $('#fPrev').src = photoData;
+  updatePrev();
   $('#dForm').showModal();
 }
 
-let ocrSource = null; // hochauflösende Kopie, nur für die Texterkennung
+let ocrFront = null; // hochauflösende Kopien, nur für die Texterkennung
+let ocrBack = null;
+let photoBack = null;
 
-async function pickPhoto(e) {
+function updatePrev() {
+  $('#fPrev').hidden = !photoData;
+  if (photoData) $('#fPrev').src = photoData;
+  $('#fPrevB').hidden = !photoBack;
+  if (photoBack) $('#fPrevB').src = photoBack;
+  $('#fBackDel').hidden = !photoBack;
+}
+async function pickFront(e) {
   const f = e.target.files[0];
   if (!f) return;
   photoData = await shrink(f);
-  ocrSource = await shrink(f, 2000, 0.92);
-  $('#fPrev').src = photoData;
-  $('#fPrev').hidden = false;
+  ocrFront = await shrink(f, 2000, 0.92);
   e.target.value = '';
+  updatePrev();
 }
-$('#fCam').onchange = pickPhoto;
-$('#fGal').onchange = pickPhoto;
-$('#fBack').onchange = async (e) => {
+async function pickBack(e) {
   const f = e.target.files[0];
   if (!f) return;
-  ocrSource = await shrink(f, 2000, 0.92);
+  photoBack = await shrink(f);
+  ocrBack = await shrink(f, 2000, 0.92);
   e.target.value = '';
-  runOcr();
+  updatePrev();
+}
+$('#fCam').onchange = pickFront;
+$('#fGal').onchange = pickFront;
+$('#fCamB').onchange = pickBack;
+$('#fGalB').onchange = pickBack;
+$('#fBackDel').onclick = () => { photoBack = null; ocrBack = null; updatePrev(); };
+
+// Code (Barcode/QR) aus einem Foto lesen, falls der Browser das kann
+$('#fCodeScan').onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const out = $('#ocrOut');
+  if (!('BarcodeDetector' in window)) { out.textContent = 'Code-Scan wird von diesem Browser nicht unterstützt. Bitte den Code von Hand eintragen.'; return; }
+  try {
+    const found = await new BarcodeDetector().detect(await createImageBitmap(f));
+    if (found.length) { $('#fCode').value = found[0].rawValue; out.textContent = 'Code erkannt: ' + found[0].rawValue; }
+    else out.textContent = 'Kein Barcode oder QR-Code gefunden. Näher heran, scharf und gut beleuchtet, oder von Hand eintragen.';
+  } catch { out.textContent = 'Code konnte nicht gelesen werden. Bitte von Hand eintragen.'; }
 };
 
 // Graustufen + Kontrast strecken + vergrößern: hilft der Texterkennung bei glänzenden Karten
@@ -281,7 +332,7 @@ function prep(src) {
 }
 
 async function runOcr() {
-  const src = ocrSource || photoData;
+  const src = ocrBack || ocrFront || photoBack || photoData;
   if (!src) return alert('Erst ein Foto aufnehmen oder auswählen.');
   const out = $('#ocrOut');
   out.textContent = 'Erkenne Text … (beim ersten Mal wird die Erkennung geladen)';
@@ -334,7 +385,10 @@ $('#form').onsubmit = async (e) => {
     marketPrice: num('#fMkt'),
     marketDate: num('#fMkt') == null ? '' : $('#fMktDate').value || new Date().toISOString().slice(0, 10),
     notes: $('#fNotes').value.trim(),
+    code: $('#fCode').value.trim(),
+    variant: $('#fVar').value.trim(),
     photo: photoData,
+    photoBack,
   });
   await putCard(c);
   $('#dForm').close();
@@ -348,9 +402,10 @@ function showDetail(id) {
   if (!c) return;
   const q = queryOf(c);
   $('#det').innerHTML = `
-    ${c.photo ? `<img class="big" src="${c.photo}" alt="">` : ''}
+    ${c.photo || c.photoBack ? `<div class="row" style="align-items:flex-start">${c.photo ? `<img class="big" src="${c.photo}" alt="Vorderseite">` : ''}${c.photoBack ? `<img class="big" src="${c.photoBack}" alt="Rückseite">` : ''}</div>` : ''}
     <h3 style="margin:10px 0 2px">${esc(c.name)}</h3>
-    <div class="m">${esc([c.year, c.set, c.number && '#' + c.number, c.category, c.condition].filter(Boolean).join(' · '))}</div>
+    <div class="m">${esc([c.year, c.set, c.number && '#' + c.number, c.variant, c.category, c.condition].filter(Boolean).join(' · '))}</div>
+    ${c.code ? `<div class="m">Code: ${esc(c.code)}</div>` : ''}
     <div class="m">${c.wish ? 'Wunschpreis: ' + money(c.targetPrice) : `Anzahl ${c.qty} · Kaufpreis ${money(c.buyPrice)}`}</div>
     ${c.marketPrice != null ? `<div>Marktpreis: <b>${money(c.marketPrice)}</b> <span class="m">(Stand ${esc(c.marketDate)})</span></div>` : '<div class="m">Noch kein Marktpreis eingetragen (über „Bearbeiten“).</div>'}
     ${c.notes ? `<p>${esc(c.notes)}</p>` : ''}
@@ -425,9 +480,9 @@ const download = (name, text, type) => {
 };
 $('#menu').onclick = () => $('#dMenu').showModal();
 $('#mClose').onclick = () => $('#dMenu').close();
-$('#xJson').onclick = () => download('kartenarchiv-backup.json', JSON.stringify(cards), 'application/json');
+$('#xJson').onclick = () => download('kartenarchiv-backup.json', JSON.stringify({ v: 2, cards, sets }), 'application/json');
 $('#xCsv').onclick = () => {
-  const cols = ['name', 'set', 'year', 'number', 'category', 'condition', 'qty', 'buyPrice', 'targetPrice', 'marketPrice', 'marketDate', 'wish', 'notes'];
+  const cols = ['name', 'set', 'year', 'number', 'variant', 'code', 'category', 'condition', 'qty', 'buyPrice', 'targetPrice', 'marketPrice', 'marketDate', 'wish', 'notes'];
   const cell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   download('kartenarchiv.csv', [cols.join(';'), ...cards.map((c) => cols.map((k) => cell(c[k])).join(';'))].join('\n'), 'text/csv');
 };
@@ -435,19 +490,376 @@ $('#iJson').onchange = async (e) => {
   const f = e.target.files[0];
   if (!f) return;
   try {
-    const arr = JSON.parse(await f.text());
+    const data = JSON.parse(await f.text());
+    const arr = Array.isArray(data) ? data : data.cards || [];
     for (const c of arr) if (c.id && c.name) await putCard(c);
+    for (const st of Array.isArray(data) ? [] : data.sets || []) if (st.key) await putSet(st);
     $('#dMenu').close();
     reload();
   } catch { alert('Datei nicht lesbar.'); }
 };
 
+// ---------- Sets / Checklisten ----------
+const numKey = (n) => String(n ?? '').trim().toLowerCase().replace(/^#/, '').replace(/^0+(\d)/, '$1');
+const vKey = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+const setKey = (c) => [c.year, c.set].filter(Boolean).join(' ').trim().toLowerCase().replace(/\s+/g, ' ');
+const setTitle = (c) => [c.year, c.set].filter(Boolean).join(' ').trim();
+const entryKey = (x) => numKey(x.n) + '|' + vKey(x.variant) + '|' + String(x.name || '').toLowerCase();
+
+function mergeList(a, b) {
+  const seen = new Set(a.map(entryKey));
+  const out = [...a];
+  for (const x of b) {
+    const k = entryKey(x);
+    if (!seen.has(k)) { seen.add(k); out.push(x); }
+  }
+  return out;
+}
+
+// Karte zu einem Checklist-Eintrag finden: gleiche Nummer; hat der Eintrag eine Variante, muss auch sie passen
+function matchCard(e, x) {
+  const arr = e.owned.get(numKey(x.n));
+  if (!arr) return null;
+  if (!x.variant) return arr[0];
+  const v = vKey(x.variant);
+  return arr.find((c) => vKey(c.variant) === v) || null;
+}
+
+function setModel() {
+  const m = new Map();
+  for (const c of cards.filter((x) => !x.wish)) {
+    const k = setKey(c);
+    if (!k) continue;
+    if (!m.has(k)) m.set(k, { key: k, title: setTitle(c), set: c.set, year: c.year, cat: c.category, owned: new Map(), count: 0 });
+    const e = m.get(k);
+    e.count++;
+    const nk = numKey(c.number);
+    if (nk) { if (!e.owned.has(nk)) e.owned.set(nk, []); e.owned.get(nk).push(c); }
+  }
+  for (const s of sets) if (!m.has(s.key)) m.set(s.key, { key: s.key, title: s.title, set: s.set, year: s.year, owned: new Map(), count: 0 });
+  return [...m.values()].map((e) => {
+    e.cfg = sets.find((s) => s.key === e.key) || {};
+    if (e.cfg.checklist && e.cfg.checklist.length) e.list = e.cfg.checklist;
+    else if (e.cfg.total > 0) e.list = Array.from({ length: e.cfg.total }, (_, i) => ({ n: String(i + 1), name: '' }));
+    else e.list = [];
+    e.have = 0;
+    for (const x of e.list) if (matchCard(e, x)) e.have++;
+    return e;
+  });
+}
+
+// Erkennt: Tabelle mit Tabs (Name, Nummer, Card Set, Copies), 4 Zeilen pro Karte, oder "Nummer Name"
+function parseChecklist(t) {
+  const raw = t.split('\n').map((l) => l.replace(/\r/g, '')).filter((l) => l.trim())
+    .filter((l) => !/^name\s+number/i.test(l.replace(/\t/g, ' ').trim()));
+  const lines = raw.map((l) => l.trim());
+  const out = [];
+  if (raw.some((l) => l.includes('\t'))) {
+    for (const l of raw) {
+      const c = l.split('\t').map((s) => s.trim());
+      if (c.length >= 3 && c[0] && c[1]) out.push({ name: c[0], n: c[1], variant: c[2], copies: parseInt(c[3], 10) || null, group: c[4] || '', extra: c[5] || '' });
+      else if (c.length === 2 && c[0]) out.push({ n: c[0], name: c[1] });
+    }
+    return out;
+  }
+  if (lines.length >= 4 && lines.length % 4 === 0 && lines.every((l, i) => i % 4 !== 3 || /^\d+$/.test(l))) {
+    for (let i = 0; i < lines.length; i += 4)
+      if (lines[i] && lines[i + 1]) out.push({ name: lines[i], n: lines[i + 1], variant: lines[i + 2], copies: parseInt(lines[i + 3], 10) || null });
+    return out;
+  }
+  for (const l of lines) {
+    const m = l.match(/^#?\s*([A-Za-z0-9\-\/]+)[\s;,:\t.\-–]*(.*)$/);
+    if (m) out.push({ n: m[1], name: m[2].trim() });
+  }
+  return out;
+}
+
+// ---------- Datei-Import (PDF, Excel, CSV, Text) ----------
+const libs = {};
+function loadLib(url) {
+  if (!libs[url])
+    libs[url] = new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = url;
+      s.onload = ok;
+      s.onerror = () => no(new Error('Bibliothek konnte nicht geladen werden (Internet nötig).'));
+      document.head.appendChild(s);
+    });
+  return libs[url];
+}
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/';
+const XLSXJS = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+
+// PDF -> Textzeilen; große Abstände zwischen Spalten werden zu Tabs
+async function pdfLines(file) {
+  await loadLib(PDFJS + 'pdf.min.js');
+  if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+    const code = await (await fetch(PDFJS + 'pdf.worker.min.js')).text();
+    pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+  }
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const out = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const tc = await (await pdf.getPage(p)).getTextContent();
+    const items = tc.items
+      .filter((i) => i.str && i.str.trim())
+      .map((i) => ({ s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, fs: Math.abs(i.transform[0]) || 10 }));
+    items.sort((a, b) => b.y - a.y || a.x - b.x);
+    const rows = [];
+    let row = null;
+    for (const it of items) {
+      if (row && Math.abs(row.y - it.y) <= 3) row.items.push(it);
+      else { row = { y: it.y, items: [it] }; rows.push(row); }
+    }
+    for (const r of rows) {
+      r.items.sort((a, b) => a.x - b.x);
+      let line = '';
+      let end = null;
+      for (const it of r.items) {
+        if (end != null) {
+          const gap = it.x - end;
+          line += gap > it.fs * 1.5 ? '\t' : gap > it.fs * 0.15 && !/\s$/.test(line) && !/^\s/.test(it.s) ? ' ' : '';
+        }
+        line += it.s;
+        end = it.x + it.w;
+      }
+      out.push(line.trim());
+    }
+  }
+  return out;
+}
+
+const CODE = /^(?:[A-Z]{1,6}-[A-Z0-9]+|\d{1,4})$/;
+const titleCase = (s) => s.toLowerCase().split(/\s+/).map((w, i) => (i && ['and', 'of', 'the'].includes(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+
+// Topps-Checklist-PDFs: Überschriften in Großbuchstaben, Zeilen "Nummer  Name  [Zusatz]"
+function parsePdfLines(lines) {
+  let top = '';
+  let header = '';
+  const map = new Map();
+  for (const l of lines) {
+    const cells = l.split('\t').map((c) => c.trim()).filter(Boolean);
+    if (!cells.length) continue;
+    if (cells.length === 1 && cells[0] === 'SKETCH') break;
+    if (cells.length >= 2 && CODE.test(cells[0])) {
+      const t = titleCase(header);
+      const group = !header ? '' : header === top ? t : top === 'BASE' ? 'Base: ' + t : top === 'AUTOGRAPH' ? 'Autograph: ' + t : t;
+      const k = cells[0] + '|' + group;
+      const extra = cells.slice(2).join(' / ');
+      if (map.has(k)) {
+        const e = map.get(k);
+        e.name += ' / ' + cells[1];
+        if (extra) e.extra = e.extra ? e.extra + ' / ' + extra : extra;
+      } else map.set(k, { n: cells[0], name: cells[1], variant: '', copies: null, group, extra });
+    } else if (cells.length === 1 && /^[A-Z0-9][A-Z0-9 &'’.\-\/!?°,:+()]+$/.test(cells[0]) && /[A-Z]{3}/.test(cells[0])) {
+      header = cells[0];
+      if (['BASE', 'INSERT', 'INSERTS', 'AUTOGRAPH', 'AUTOGRAPHS'].includes(header)) { top = header.replace(/S$/, ''); header = top; }
+    }
+  }
+  return [...map.values()];
+}
+
+// Excel/CSV: Kopfzeile suchen (Nummer, Name, Set, Parallel, Auflage), sonst Spalte 1 = Nummer, Spalte 2 = Name
+async function sheetEntries(file) {
+  await loadLib(XLSXJS);
+  const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
+  const out = [];
+  for (const sn of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
+    const sheetGroup = wb.SheetNames.length > 1 ? sn : '';
+    let h = -1;
+    let col = {};
+    for (let i = 0; i < Math.min(rows.length, 20); i++) {
+      const cs = rows[i].map((c) => String(c).trim().toLowerCase());
+      const n = cs.findIndex((c) => /^(card\s*(#|no\.?|number|nr\.?)|number|no\.?|#|nr\.?)$/.test(c));
+      const nm = cs.findIndex((c) => /(player|name|character|subject|description|athlete|title)/.test(c) && !/(set|team|parallel)/.test(c));
+      if (n >= 0 && nm >= 0) {
+        h = i;
+        col = {
+          n, nm,
+          v: cs.findIndex((c) => /(parallel|variation|variant)/.test(c)),
+          g: cs.findIndex((c) => /^(set|subset|insert|program|card set|series)/.test(c)),
+          c: cs.findIndex((c) => /(print|run|copies|serial|numbered)/.test(c)),
+          x: cs.findIndex((c) => /(team|club|studio|actor|role)/.test(c)),
+        };
+        break;
+      }
+    }
+    for (let i = h + 1; i < rows.length; i++) {
+      const r = rows[i];
+      let n, name, e;
+      if (h >= 0) {
+        n = String(r[col.n]).trim();
+        name = String(r[col.nm]).trim();
+        e = { n, name, variant: col.v >= 0 ? String(r[col.v]).trim() : '', copies: col.c >= 0 ? parseInt(String(r[col.c]).replace(/\D/g, ''), 10) || null : null, group: col.g >= 0 ? String(r[col.g]).trim() : sheetGroup, extra: col.x >= 0 ? String(r[col.x]).trim() : '' };
+      } else {
+        n = String(r[0]).trim();
+        name = String(r[1]).trim();
+        if (!CODE.test(n)) continue;
+        e = { n, name, variant: '', copies: null, group: sheetGroup, extra: '' };
+      }
+      if (n && name) out.push(e);
+    }
+  }
+  return out;
+}
+
+async function importFile(file) {
+  const ext = file.name.split('.').pop().toLowerCase();
+  if (ext === 'pdf') return parsePdfLines(await pdfLines(file));
+  if (['xls', 'xlsx', 'xlsm', 'ods', 'csv'].includes(ext)) return sheetEntries(file);
+  return parseChecklist(await file.text());
+}
+const toTsv = (list) =>
+  ['Name\tNumber\tCard Set\tCopies\tSubset\tZusatz', ...list.map((x) => [x.name, x.n, x.variant || '', x.copies || '', x.group || '', x.extra || ''].join('\t'))].join('\n');
+
+async function newSet() {
+  const year = (prompt('Jahr des Sets (z. B. 2025):') || '').trim();
+  const name = (prompt('Name des Sets (z. B. Topps Chrome Deadpool):') || '').trim();
+  if (!name) return;
+  const key = [year, name].filter(Boolean).join(' ').toLowerCase().replace(/\s+/g, ' ');
+  if (!sets.find((s) => s.key === key)) await putSet({ key, title: [year, name].filter(Boolean).join(' '), set: name, year, total: null, checklist: [] });
+  sets = await getAllSets();
+  render();
+  showSet(key);
+}
+
+function renderSets(term) {
+  const rows = setModel().filter((e) => !term || e.title.toLowerCase().includes(term)).sort((x, y) => x.title.localeCompare(y.title, 'de'));
+  const addBtn = '<div class="bar" style="margin:0 0 12px"><button class="pri" id="newSet">+ Neues Set anlegen</button></div>';
+  $('#list').innerHTML = addBtn + (rows.length
+    ? rows.map((e) => {
+        const t = e.list.length;
+        const pct = t ? Math.round((e.have * 100) / t) : 0;
+        return `<div class="card" data-set="${esc(e.key)}" style="display:block"><div class="t">${esc(e.title)}</div>
+          <div class="m">${t ? `${e.have} / ${t.toLocaleString('de-DE')} Einträge (${pct} %)` : `${e.count} Karten erfasst · Gesamtzahl oder Checklist fehlt`}</div>
+          ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div>`;
+      }).join('')
+    : '<div class="empty">Noch keine Sets.<br>Lege eins an oder erfasse Karten mit Jahr und Set.</div>');
+  $('#newSet').onclick = newSet;
+  document.querySelectorAll('[data-set]').forEach((el) => (el.onclick = () => showSet(el.dataset.set)));
+}
+
+function showSet(key) {
+  const e = setModel().find((x) => x.key === key);
+  if (!e) return;
+  const t = e.list.length;
+  const cl = e.cfg.checklist || [];
+  const pct = t ? Math.round((e.have * 100) / t) : 0;
+  const rich = cl.some((x) => x.variant || x.copies || x.group || x.extra) || t > 400;
+  const saveCfg = async (patch) => {
+    await putSet({ key: e.key, title: e.title, set: e.set, year: e.year, total: e.cfg.total ?? null, checklist: cl, ...patch });
+    sets = await getAllSets();
+    render();
+    showSet(key);
+  };
+  $('#setBody').innerHTML = `
+    <h3 style="margin:0 0 4px">${esc(e.title)}</h3>
+    <div class="m">${t ? `${e.have} von ${t.toLocaleString('de-DE')} Einträgen · ${(t - e.have).toLocaleString('de-DE')} fehlen` : `${e.count} Karten erfasst`}</div>
+    ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}
+    <label>Gesamtzahl (nur ohne Checklist: erzeugt die Nummern 1 bis N)</label>
+    <div class="row"><input id="sTotal" type="number" min="0" value="${e.cfg.total ?? ''}" ${cl.length ? 'disabled' : ''}><button id="sTotalSave" ${cl.length ? 'disabled' : ''}>Speichern</button></div>
+    <label>Checklist einfügen${cl.length ? ` (aktuell ${cl.length.toLocaleString('de-DE')} Einträge)` : ''}</label>
+    <textarea id="sList" style="min-height:80px" placeholder="Tabelle von einer Checklist-Seite einfügen (Name, Nummer, Card Set, Copies) oder pro Zeile: Nummer Name"></textarea>
+    <div class="bar"><label class="btn" style="margin:0">📂 Datei laden<input id="sFile" type="file" accept=".pdf,.xls,.xlsx,.xlsm,.ods,.csv,.tsv,.txt,text/*,application/pdf" hidden></label></div>
+    <div class="m" id="sMsg" style="margin:6px 0">PDF, Excel, CSV oder Text direkt laden, z. B. die Checklists von topps.com.</div>
+    <div class="bar"><button class="pri" id="sAppend">Anhängen</button><button id="sReplace">Ersetzen</button>${cl.length ? '<button class="dng" id="sClear">Checklist löschen</button>' : ''}<a class="btn" id="sFind" target="_blank" rel="noopener">Checklist suchen ↗</a></div>
+    ${t ? `<div class="row" style="margin-top:14px"><input id="sFilter" type="search" placeholder="Filter: Name, Nummer, Variante"><select id="sMode"><option value="all">Alle</option><option value="missing">Fehlend</option><option value="have">Vorhanden</option></select></div>
+    <div class="m" id="sInfo" style="margin:8px 0"></div>
+    <div id="sGrid"></div>
+    <div class="bar"><button id="sMiss">Fehlende (gefiltert) kopieren</button><button id="sWish">Fehlende (gefiltert) → Wunschliste</button></div>` : ''}
+    <div class="bar"><button id="sClose">Schließen</button></div>`;
+  $('#sFind').href = 'https://www.google.com/search?q=' + enc(e.title + ' checklist');
+  $('#sClose').onclick = () => $('#dSet').close();
+  $('#sFile').onchange = async (ev) => {
+    const f = ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    const msg = $('#sMsg');
+    msg.textContent = 'Lese ' + f.name + ' … (große Dateien dauern einen Moment)';
+    try {
+      const list = await importFile(f);
+      if (!list.length) { msg.textContent = 'In ' + f.name + ' wurden keine Karten erkannt. Du kannst die Nummern und Namen auch von Hand in das Feld darunter einfügen.'; return; }
+      $('#sList').value = toTsv(list);
+      const groups = [...new Set(list.map((x) => x.group).filter(Boolean))];
+      msg.innerHTML = '<b>' + list.length.toLocaleString('de-DE') + ' Einträge erkannt</b> in ' + esc(f.name) + (groups.length ? ' (' + groups.length + ' Gruppen, z. B. ' + esc(groups.slice(0, 3).join(', ')) + ')' : '') + '. Beispiel: ' + esc(list[0].name + ' · ' + list[0].n) + '. Wenn das passt, tippe auf „Anhängen“.';
+    } catch (err) {
+      msg.textContent = 'Fehler beim Lesen: ' + err.message;
+    }
+  };
+  $('#sTotalSave').onclick = () => saveCfg({ total: parseInt($('#sTotal').value, 10) || null });
+  const parsed = () => {
+    const p = parseChecklist($('#sList').value);
+    if (!p.length) alert('Keine Karten erkannt. Bitte Tabelle oder Zeilen „Nummer Name“ einfügen.');
+    return p;
+  };
+  $('#sAppend').onclick = async () => {
+    const p = parsed();
+    if (!p.length) return;
+    const merged = mergeList(cl, p);
+    await saveCfg({ checklist: merged });
+    alert(merged.length - cl.length + ' neue Einträge hinzugefügt.');
+  };
+  $('#sReplace').onclick = async () => {
+    const p = parsed();
+    if (!p.length) return;
+    if (cl.length && !confirm('Bestehende Checklist (' + cl.length + ' Einträge) ersetzen?')) return;
+    await saveCfg({ checklist: mergeList([], p) });
+  };
+  if ($('#sClear')) $('#sClear').onclick = () => confirm('Checklist wirklich löschen?') && saveCfg({ checklist: [] });
+  if (t) {
+    const pick = (r) => {
+      $('#dSet').close();
+      if (r.c) showDetail(r.c.id);
+      else openForm(null, { set: e.set, year: e.year, number: r.x.n, name: r.x.name || '', variant: r.x.variant || '', notes: [r.x.group, r.x.extra].filter(Boolean).join(' · '), category: e.cat });
+    };
+    const drawList = () => {
+      const q = $('#sFilter').value.trim().toLowerCase();
+      const mode = $('#sMode').value;
+      let rows = e.list.map((x) => ({ x, c: matchCard(e, x) }));
+      if (mode === 'missing') rows = rows.filter((r) => !r.c);
+      if (mode === 'have') rows = rows.filter((r) => r.c);
+      if (q) rows = rows.filter((r) => (r.x.name + ' ' + r.x.n + ' ' + (r.x.variant || '') + ' ' + (r.x.group || '') + ' ' + (r.x.extra || '')).toLowerCase().includes(q));
+      e.shown = rows;
+      const cap = rich ? 150 : 1000;
+      const part = rows.slice(0, cap);
+      $('#sInfo').textContent = rows.length.toLocaleString('de-DE') + ' Treffer' + (rows.length > cap ? ` (erste ${cap} angezeigt, bitte Filter eingrenzen)` : '') + ' · Grün/✓ = vorhanden';
+      $('#sGrid').className = rich ? '' : 'grid';
+      $('#sGrid').innerHTML = part.map((r, i) => rich
+        ? `<div class="off" data-i="${i}" style="cursor:pointer"><span style="flex:1">${esc(r.x.name || '')}${r.x.extra ? ' <span class="m">' + esc(r.x.extra) + '</span>' : ''}<br><span class="m">${esc(r.x.n)}${r.x.group ? ' · ' + esc(r.x.group) : ''}${r.x.variant ? ' · ' + esc(r.x.variant) : ''}${r.x.copies ? ' · /' + r.x.copies : ''}</span></span><b style="color:var(--${r.c ? 'ok' : 'mut'})">${r.c ? '✓' : '–'}</b></div>`
+        : `<span class="num ${r.c ? 'has' : ''}" data-i="${i}">${esc(r.x.n)}</span>`).join('');
+      $('#sGrid').querySelectorAll('[data-i]').forEach((el) => (el.onclick = () => pick(part[+el.dataset.i])));
+    };
+    $('#sFilter').oninput = drawList;
+    $('#sMode').onchange = drawList;
+    drawList();
+    const miss = () => (e.shown || []).filter((r) => !r.c).map((r) => r.x);
+    $('#sMiss').onclick = async () => {
+      const txt = miss().map((x) => x.n + (x.name ? ' ' + x.name : '') + (x.variant ? ' (' + x.variant + ')' : '')).join('\n');
+      try { await navigator.clipboard.writeText(txt); alert(miss().length + ' fehlende Einträge kopiert.'); } catch { prompt('Zum Kopieren:', txt); }
+    };
+    $('#sWish').onclick = async () => {
+      const have = new Set(cards.filter((c) => c.wish && setKey(c) === e.key).map((c) => numKey(c.number) + '|' + vKey(c.variant)));
+      const add = miss().filter((x) => !have.has(numKey(x.n) + '|' + vKey(x.variant)));
+      if (!add.length) return alert('Keine passenden fehlenden Karten (oder schon auf der Wunschliste).');
+      if (add.length > 300) return alert('Das sind ' + add.length + ' Karten. Bitte erst mit dem Filter auf höchstens 300 eingrenzen, z. B. auf einen Spieler.');
+      if (!confirm(add.length + ' Karten auf die Wunschliste setzen?')) return;
+      for (const x of add)
+        await putCard({ id: crypto.randomUUID(), createdAt: Date.now(), wish: true, name: x.name || 'Nr. ' + x.n, set: e.set || '', year: e.year || '', number: x.n, variant: x.variant || '', category: e.cat || 'Sport', qty: 1, condition: '', code: '', notes: [x.group, x.extra].filter(Boolean).join(' · '), photo: null, photoBack: null });
+      await reload();
+      alert('Auf die Wunschliste gesetzt.');
+    };
+  }
+  if (!$('#dSet').open) $('#dSet').showModal();
+}
+
 // ---------- Start ----------
 $('#tColl').onclick = () => { view = 'coll'; render(); };
 $('#tWish').onclick = () => { view = 'wish'; render(); };
+$('#tSets').onclick = () => { view = 'sets'; render(); };
 $('#add').onclick = () => openForm(null);
 $('#q').oninput = render;
-async function reload() { cards = await getAll(); render(); }
+async function reload() { cards = await getAll(); sets = await getAllSets(); render(); }
 (async () => {
   db = await openDb();
   await reload();
