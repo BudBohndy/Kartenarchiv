@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14161a">
+<title>Kartenarchiv</title>
+<style>
+:root{--bg:#14161a;--panel:#1e2127;--line:#2c3038;--tx:#eceef2;--mut:#9aa1ad;--acc:#f2b632;--ok:#4cc38a;--bad:#ef6a6a}
+@media (prefers-color-scheme:light){:root{--bg:#f4f5f7;--panel:#fff;--line:#dfe2e7;--tx:#1b1e24;--mut:#667080;--acc:#c98a00;--ok:#1a8f5c;--bad:#c94242}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding-bottom:90px}
+header{position:sticky;top:0;background:var(--bg);padding:12px 14px 8px;border-bottom:1px solid var(--line);z-index:5}
+h1{font-size:19px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
+input,select,textarea,button{font:inherit;color:var(--tx)}
+input,select,textarea{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;margin:0}
+textarea{min-height:64px}
+button{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;cursor:pointer}
+button.pri{background:var(--acc);color:#14161a;border-color:var(--acc);font-weight:600}
+button.dng{color:var(--bad)}
+.tabs{display:flex;gap:6px;margin-top:8px}
+.tabs button{flex:1;padding:8px}
+.tabs button.on{border-color:var(--acc);color:var(--acc)}
+main{padding:12px 14px}
+.card{display:flex;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
+.card img,.ph{width:58px;height:80px;object-fit:cover;border-radius:6px;background:var(--line);flex:none}
+.card .t{font-weight:600}
+.m{color:var(--mut);font-size:14px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:2px 9px;font-size:13px;margin:2px 4px 2px 0;color:var(--mut)}
+.chip.hit{border-color:var(--ok);color:var(--ok)}
+.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:58px;height:58px;border-radius:50%;font-size:30px;padding:0;box-shadow:0 4px 14px #0006}
+dialog{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:14px;width:min(560px,96vw);max-height:92vh;padding:14px}
+dialog::backdrop{background:#000a}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.big{width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:var(--panel)}
+.off{display:flex;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.off a{color:var(--tx);text-decoration:none;flex:1}
+.empty{text-align:center;color:var(--mut);padding:40px 10px}
+a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;color:var(--tx);text-decoration:none}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>Kartenarchiv</span><button id="menu" aria-label="Menü">⋯</button></h1>
+  <input id="q" type="search" placeholder="Suchen (Name, Set, Jahr, Nr.)">
+  <div class="tabs"><button id="tColl" class="on">Sammlung</button><button id="tWish">Wunschliste</button></div>
+</header>
+<main id="list"></main>
+<button class="fab pri" id="add" aria-label="Karte hinzufügen">+</button>
+
+<dialog id="dForm"><form method="dialog" id="form">
+  <b id="fTitle">Karte</b>
+  <div class="bar">
+    <label class="btn" style="margin:0">📷 Kamera<input id="fCam" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="btn" style="margin:0">🖼 Galerie<input id="fGal" type="file" accept="image/*" hidden></label>
+  </div>
+  <div class="bar">
+    <button type="button" id="fOcr">Text erkennen</button>
+    <label class="btn" style="margin:0">Rückseite scannen<input id="fBack" type="file" accept="image/*" hidden></label>
+  </div>
+  <div class="m" style="margin-top:6px">Tipp: Die Rückseite hat meist gut lesbaren Text (Name, Nummer, Jahr). „Rückseite scannen“ nutzt sie nur zur Texterkennung, gespeichert wird sie nicht.</div>
+  <img id="fPrev" class="big" hidden alt="">
+  <div id="ocrOut" class="m"></div>
+  <label>Name / Spieler / Motiv</label><input id="fName" required>
+  <div class="row"><div><label>Set</label><input id="fSet" placeholder="z. B. Topps Chrome"></div><div><label>Jahr</label><input id="fYear" inputmode="numeric"></div></div>
+  <div class="row"><div><label>Nummer</label><input id="fNum"></div>
+  <div><label>Kategorie</label><select id="fCat"><option>Sport</option><option>Film</option><option>Serie</option><option>Sonstige</option></select></div></div>
+  <div class="row"><div><label>Zustand / Grading</label><input id="fCond" list="conds" placeholder="Raw, PSA 9 …"><datalist id="conds"><option>Raw</option><option>Near Mint</option><option>PSA 10</option><option>PSA 9</option><option>BGS 9.5</option></datalist></div><div><label>Anzahl</label><input id="fQty" type="number" min="1" value="1"></div></div>
+  <div class="row"><div><label>Kaufpreis (€)</label><input id="fBuy" type="number" step="0.01"></div><div><label>Wunschpreis (€)</label><input id="fTarget" type="number" step="0.01"></div></div>
+  <div class="row"><div><label>Marktpreis (€, selbst ermittelt)</label><input id="fMkt" type="number" step="0.01"></div><div><label>Stand</label><input id="fMktDate" type="date"></div></div>
+  <label>Notizen</label><textarea id="fNotes"></textarea>
+  <div class="bar"><button class="pri" value="save">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
+</form></dialog>
+
+<dialog id="dDet"><div id="det"></div></dialog>
+
+<dialog id="dMenu"><div>
+  <b>Einstellungen & Daten</b>
+  <p class="m">Deine Daten liegen nur in diesem Browser. Mache regelmäßig ein Backup.</p>
+  <div class="bar"><button id="xJson">Backup (JSON)</button><button id="xCsv">Export (CSV)</button>
+  <label class="btn" style="margin:0">Backup laden<input id="iJson" type="file" accept="application/json" hidden></label></div>
+  <div class="bar"><button id="mClose">Schließen</button></div>
+</div></dialog>
+
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const enc = encodeURIComponent;
+
+// ---------- Speicher (IndexedDB, lokal auf dem Gerät) ----------
+let db;
+const openDb = () =>
+  new Promise((res, rej) => {
+    const r = indexedDB.open('kartenarchiv', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('cards', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+const store = (m) => db.transaction('cards', m).objectStore('cards');
+const wrap = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const getAll = () => wrap(store('readonly').getAll());
+const putCard = (c) => wrap(store('readwrite').put(c));
+const delCard = (id) => wrap(store('readwrite').delete(id));
+
+let cards = [];
+let view = 'coll';
+let editing = null;
+let photoData = null;
+
+// ---------- Hilfen ----------
+const queryOf = (c) => [c.year, c.set, c.name, c.number].filter(Boolean).join(' ');
+const soldUrl = (q) => 'https://www.ebay.de/sch/i.html?_nkw=' + enc(q) + '&LH_Sold=1&LH_Complete=1&_sacat=0';
+const activeUrl = (q) => 'https://www.ebay.de/sch/i.html?_nkw=' + enc(q) + '&_sacat=0';
+const money = (v, cur) => (v == null ? '–' : v.toLocaleString('de-DE', { style: 'currency', currency: cur || 'EUR' }));
+const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+function shrink(file, max = 900, q = 0.8) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    const u = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k);
+      c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u);
+      res(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = rej;
+    img.src = u;
+  });
+}
+
+async function ebaySearch(q) {
+  const h = {};
+  const t = localStorage.getItem('appToken');
+  if (t) h['x-app-token'] = t;
+  const base = (localStorage.getItem('serverUrl') || '').replace(/\/$/, '');
+  const r = await fetch(base + '/api/ebay?q=' + enc(q), { headers: h });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Fehler ' + r.status);
+  return j;
+}
+
+function stats(items) {
+  const cur = (items.find((i) => i.price != null) || {}).currency;
+  const p = items.filter((i) => i.price != null && i.currency === cur).map((i) => i.price);
+  return { n: items.length, min: p.length ? Math.min(...p) : null, med: p.length ? median(p) : null, cur };
+}
+
+// ---------- Liste ----------
+function render() {
+  const term = $('#q').value.trim().toLowerCase();
+  const wish = view === 'wish';
+  $('#tColl').classList.toggle('on', !wish);
+  $('#tWish').classList.toggle('on', wish);
+  const rows = cards
+    .filter((c) => !!c.wish === wish)
+    .filter((c) => !term || [c.name, c.set, c.year, c.number, c.category, c.condition].join(' ').toLowerCase().includes(term))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  let head = '';
+  if (!wish && rows.length) {
+    const n = rows.reduce((s, c) => s + (c.qty || 1), 0);
+    const v = rows.reduce((s, c) => s + (c.buyPrice || 0) * (c.qty || 1), 0);
+    const priced = rows.filter((c) => c.marketPrice != null);
+    const mv = priced.reduce((s, c) => s + c.marketPrice * (c.qty || 1), 0);
+    const both = rows.filter((c) => c.marketPrice != null && c.buyPrice != null);
+    const gain = both.reduce((s, c) => s + (c.marketPrice - c.buyPrice) * (c.qty || 1), 0);
+    head = `<div class="card" style="display:block"><div class="m">${rows.length} Karten · ${n} Stück</div>
+      <div>Marktwert: <b>${money(mv)}</b> <span class="m">(${priced.length} von ${rows.length} Karten bepreist)</span></div>
+      <div class="m">Einkauf: ${money(v)}</div>
+      ${both.length ? `<div style="color:var(--${gain >= 0 ? 'ok' : 'bad'})">${gain >= 0 ? '+' : ''}${money(gain)} gegenüber Kaufpreis <span class="m">(${both.length} Karten mit beiden Preisen)</span></div>` : ''}</div>`;
+  }
+  $('#list').innerHTML = rows.length
+    ? head + rows.map(cardHtml).join('')
+    : `<div class="empty">${wish ? 'Noch keine Wünsche.' : 'Noch keine Karten.'}<br>Mit + hinzufügen.</div>`;
+  const b = $('#chkAll');
+  if (b) b.onclick = checkAll;
+  document.querySelectorAll('[data-id]').forEach((el) => (el.onclick = () => showDetail(el.dataset.id)));
+}
+
+function cardHtml(c) {
+  const lc = c.lastCheck;
+  const hit = c.wish && lc && c.targetPrice != null && lc.min != null && lc.min <= c.targetPrice;
+  const chips = [
+    c.category && `<span class="chip">${esc(c.category)}</span>`,
+    c.condition && `<span class="chip">${esc(c.condition)}</span>`,
+    !c.wish && c.qty > 1 && `<span class="chip">×${c.qty}</span>`,
+    c.marketPrice != null && `<span class="chip">Wert ${money(c.marketPrice)}</span>`,
+    lc && `<span class="chip ${hit ? 'hit' : ''}">eBay: ${lc.n} Angebote${lc.min != null ? ' ab ' + money(lc.min, lc.cur) : ''}</span>`,
+  ].filter(Boolean).join('');
+  return `<div class="card" data-id="${c.id}">${c.photo ? `<img src="${c.photo}" alt="">` : '<div class="ph"></div>'}
+  <div><div class="t">${esc(c.name)}</div><div class="m">${esc([c.year, c.set, c.number && '#' + c.number].filter(Boolean).join(' · '))}</div><div>${chips}</div></div></div>`;
+}
+
+// ---------- Formular ----------
+function openForm(c) {
+  editing = c || null;
+  photoData = c ? c.photo || null : null;
+  ocrSource = null;
+  $('#fTitle').textContent = c ? 'Karte bearbeiten' : view === 'wish' ? 'Neuer Wunsch' : 'Neue Karte';
+  const v = c || {};
+  $('#fName').value = v.name || '';
+  $('#fSet').value = v.set || '';
+  $('#fYear').value = v.year || '';
+  $('#fNum').value = v.number || '';
+  $('#fCat').value = v.category || 'Sport';
+  $('#fCond').value = v.condition || '';
+  $('#fQty').value = v.qty || 1;
+  $('#fBuy').value = v.buyPrice ?? '';
+  $('#fTarget').value = v.targetPrice ?? '';
+  $('#fMkt').value = v.marketPrice ?? '';
+  $('#fMktDate').value = v.marketDate || '';
+  $('#fNotes').value = v.notes || '';
+  $('#ocrOut').innerHTML = '';
+  $('#fPrev').hidden = !photoData;
+  if (photoData) $('#fPrev').src = photoData;
+  $('#dForm').showModal();
+}
+
+let ocrSource = null; // hochauflösende Kopie, nur für die Texterkennung
+
+async function pickPhoto(e) {
+  const f = e.target.files[0];
+  if (!f) return;
+  photoData = await shrink(f);
+  ocrSource = await shrink(f, 2000, 0.92);
+  $('#fPrev').src = photoData;
+  $('#fPrev').hidden = false;
+  e.target.value = '';
+}
+$('#fCam').onchange = pickPhoto;
+$('#fGal').onchange = pickPhoto;
+$('#fBack').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  ocrSource = await shrink(f, 2000, 0.92);
+  e.target.value = '';
+  runOcr();
+};
+
+// Graustufen + Kontrast strecken + vergrößern: hilft der Texterkennung bei glänzenden Karten
+function prep(src) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onerror = rej;
+    im.onload = () => {
+      const k = 2200 / Math.max(im.width, im.height);
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k);
+      c.height = Math.round(im.height * k);
+      const x = c.getContext('2d');
+      x.drawImage(im, 0, 0, c.width, c.height);
+      const d = x.getImageData(0, 0, c.width, c.height);
+      const p = d.data;
+      const hist = new Array(256).fill(0);
+      for (let i = 0; i < p.length; i += 4) {
+        const g = (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) | 0;
+        p[i] = g;
+        hist[g]++;
+      }
+      const n = p.length / 4;
+      let lo = 0, hi = 255, s = 0;
+      while (lo < 255 && (s += hist[lo]) < n * 0.02) lo++;
+      s = 0;
+      while (hi > 0 && (s += hist[hi]) < n * 0.02) hi--;
+      const range = Math.max(1, hi - lo);
+      for (let i = 0; i < p.length; i += 4) {
+        const v = Math.max(0, Math.min(255, (((p[i] - lo) * 255) / range) | 0));
+        p[i] = p[i + 1] = p[i + 2] = v;
+      }
+      x.putImageData(d, 0, 0);
+      res(c);
+    };
+    im.src = src;
+  });
+}
+
+async function runOcr() {
+  const src = ocrSource || photoData;
+  if (!src) return alert('Erst ein Foto aufnehmen oder auswählen.');
+  const out = $('#ocrOut');
+  out.textContent = 'Erkenne Text … (beim ersten Mal wird die Erkennung geladen)';
+  try {
+    if (!window.Tesseract)
+      await new Promise((ok, no) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+        s.onload = ok;
+        s.onerror = no;
+        document.head.appendChild(s);
+      });
+    const img = await prep(src);
+    const worker = await Tesseract.createWorker('eng+deu');
+    await worker.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });
+    const r = await worker.recognize(img);
+    await worker.terminate();
+    const text = r.data.text;
+    const y = text.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
+    if (y && !$('#fYear').value) $('#fYear').value = y[1];
+    const n = text.match(/(?:#|No\.?\s?)\s?(\d{1,4})\b/i) || text.match(/^\s*(\d{1,4})\s*$/m);
+    if (n && !$('#fNum').value) $('#fNum').value = n[1];
+    const brand = text.match(/topps|panini|upper deck|fleer|donruss|leaf|score|skybox|bowman|prizm|chrome/i);
+    if (brand && !$('#fSet').value) $('#fSet').value = brand[0].replace(/\b\w/g, (m) => m.toUpperCase());
+    const lines = [...new Set(text.split('\n').map((l) => l.trim()).filter((l) => l.length > 3 && (l.match(/[A-Za-zÄÖÜäöüß0-9]/g) || []).length / l.length > 0.6))].slice(0, 14);
+    out.innerHTML = lines.length
+      ? 'Tippe eine Zeile, um sie als Name zu übernehmen:<br>' + lines.map((l) => `<span class="chip" data-l="${esc(l)}">${esc(l)}</span>`).join('')
+      : 'Kein brauchbarer Text erkannt. Versuche die Rückseite oder ein schärferes Foto bei gutem Licht.';
+    out.querySelectorAll('[data-l]').forEach((el) => (el.onclick = () => ($('#fName').value = el.dataset.l)));
+  } catch (e) {
+    out.textContent = 'Texterkennung nicht möglich (Internet nötig). Bitte manuell eintragen.';
+  }
+}
+$('#fOcr').onclick = runOcr;
+
+$('#form').onsubmit = async (e) => {
+  e.preventDefault();
+  if (e.submitter && e.submitter.value === 'cancel') return $('#dForm').close();
+  const num = (id) => (($(id).value || '') === '' ? null : parseFloat($(id).value));
+  const c = Object.assign(editing || { id: crypto.randomUUID(), createdAt: Date.now(), wish: view === 'wish' }, {
+    name: $('#fName').value.trim(),
+    set: $('#fSet').value.trim(),
+    year: $('#fYear').value.trim(),
+    number: $('#fNum').value.trim(),
+    category: $('#fCat').value,
+    condition: $('#fCond').value.trim(),
+    qty: parseInt($('#fQty').value, 10) || 1,
+    buyPrice: num('#fBuy'),
+    targetPrice: num('#fTarget'),
+    marketPrice: num('#fMkt'),
+    marketDate: num('#fMkt') == null ? '' : $('#fMktDate').value || new Date().toISOString().slice(0, 10),
+    notes: $('#fNotes').value.trim(),
+    photo: photoData,
+  });
+  await putCard(c);
+  $('#dForm').close();
+  await reload();
+  if ($('#dDet').open) showDetail(c.id);
+};
+
+// ---------- Detail + eBay ----------
+function showDetail(id) {
+  const c = cards.find((x) => x.id === id);
+  if (!c) return;
+  const q = queryOf(c);
+  $('#det').innerHTML = `
+    ${c.photo ? `<img class="big" src="${c.photo}" alt="">` : ''}
+    <h3 style="margin:10px 0 2px">${esc(c.name)}</h3>
+    <div class="m">${esc([c.year, c.set, c.number && '#' + c.number, c.category, c.condition].filter(Boolean).join(' · '))}</div>
+    <div class="m">${c.wish ? 'Wunschpreis: ' + money(c.targetPrice) : `Anzahl ${c.qty} · Kaufpreis ${money(c.buyPrice)}`}</div>
+    ${c.marketPrice != null ? `<div>Marktpreis: <b>${money(c.marketPrice)}</b> <span class="m">(Stand ${esc(c.marketDate)})</span></div>` : '<div class="m">Noch kein Marktpreis eingetragen (über „Bearbeiten“).</div>'}
+    ${c.notes ? `<p>${esc(c.notes)}</p>` : ''}
+    <label>eBay-Suchbegriff</label><input id="dq" value="${esc(q)}">
+    <div class="bar">
+      <a class="btn" id="dAct" target="_blank" rel="noopener">Aktive Angebote ↗</a>
+      <a class="btn" id="dSold" target="_blank" rel="noopener">Verkaufte Artikel ↗</a>
+      <a class="btn" id="dCl" href="https://www.cardladder.com/" target="_blank" rel="noopener">Card Ladder ↗</a>
+    </div>
+    <div id="dRes" class="m" style="margin-top:8px">${c.lastCheck ? `Zuletzt ${new Date(c.lastCheck.at).toLocaleString('de-DE')}: ${c.lastCheck.n} Angebote${c.lastCheck.min != null ? ', ab ' + money(c.lastCheck.min, c.lastCheck.cur) : ''}` : ''}</div>
+    <div class="bar">
+      <button id="dEdit">Bearbeiten</button>
+      <button id="dMove">${c.wish ? 'In Sammlung verschieben' : 'Auf Wunschliste'}</button>
+      <button id="dDel" class="dng">Löschen</button>
+      <button id="dClose">Schließen</button>
+    </div>`;
+  const setSold = () => { $('#dSold').href = soldUrl($('#dq').value); $('#dAct').href = activeUrl($('#dq').value); };
+  setSold();
+  $('#dq').oninput = setSold;
+  // Card Ladder bietet keine feste Such-URL: Suchbegriff wird beim Antippen kopiert, dort einfügen.
+  $('#dCl').onclick = () => { try { navigator.clipboard.writeText($('#dq').value); } catch {} };
+  $('#dClose').onclick = () => $('#dDet').close();
+  $('#dEdit').onclick = () => { $('#dDet').close(); openForm(c); };
+  $('#dMove').onclick = async () => { c.wish = !c.wish; await putCard(c); $('#dDet').close(); reload(); };
+  $('#dDel').onclick = async () => {
+    if (confirm('Karte wirklich löschen?')) { await delCard(c.id); $('#dDet').close(); reload(); }
+  };
+  if ($('#dLoad')) $('#dLoad').onclick = async () => {
+    const out = $('#dRes');
+    out.textContent = 'Lade …';
+    try {
+      const r = await ebaySearch($('#dq').value);
+      const s = stats(r.items);
+      c.lastCheck = { ...s, at: Date.now() };
+      await putCard(c);
+      out.innerHTML = r.items.length
+        ? `<b>${r.total} Angebote</b> · günstigster ${money(s.min, s.cur)} · Median ${money(s.med, s.cur)}<br><span class="m">Das sind Angebotspreise, keine Verkaufspreise.</span>` +
+          r.items.slice(0, 8).map((i) => `<div class="off"><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title)}<br><span class="m">${esc(i.condition)} ${esc(i.format)}</span></a><b>${money(i.price, i.currency)}</b></div>`).join('')
+        : 'Keine aktiven Angebote gefunden.';
+      reload(false);
+    } catch (e) {
+      out.textContent = 'Fehler: ' + e.message;
+    }
+  };
+  if (!$('#dDet').open) $('#dDet').showModal();
+}
+
+async function checkAll() {
+  const b = $('#chkAll');
+  const wl = cards.filter((c) => c.wish);
+  for (let i = 0; i < wl.length; i++) {
+    b.textContent = `Prüfe ${i + 1}/${wl.length} …`;
+    b.disabled = true;
+    try {
+      const r = await ebaySearch(queryOf(wl[i]));
+      wl[i].lastCheck = { ...stats(r.items), at: Date.now() };
+      await putCard(wl[i]);
+    } catch (e) {
+      alert('Abbruch: ' + e.message);
+      break;
+    }
+  }
+  reload();
+}
+
+// ---------- Einstellungen / Export ----------
+const download = (name, text, type) => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+};
+$('#menu').onclick = () => $('#dMenu').showModal();
+$('#mClose').onclick = () => $('#dMenu').close();
+$('#xJson').onclick = () => download('kartenarchiv-backup.json', JSON.stringify(cards), 'application/json');
+$('#xCsv').onclick = () => {
+  const cols = ['name', 'set', 'year', 'number', 'category', 'condition', 'qty', 'buyPrice', 'targetPrice', 'marketPrice', 'marketDate', 'wish', 'notes'];
+  const cell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  download('kartenarchiv.csv', [cols.join(';'), ...cards.map((c) => cols.map((k) => cell(c[k])).join(';'))].join('\n'), 'text/csv');
+};
+$('#iJson').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const arr = JSON.parse(await f.text());
+    for (const c of arr) if (c.id && c.name) await putCard(c);
+    $('#dMenu').close();
+    reload();
+  } catch { alert('Datei nicht lesbar.'); }
+};
+
+// ---------- Start ----------
+$('#tColl').onclick = () => { view = 'coll'; render(); };
+$('#tWish').onclick = () => { view = 'wish'; render(); };
+$('#add').onclick = () => openForm(null);
+$('#q').oninput = render;
+async function reload() { cards = await getAll(); render(); }
+(async () => {
+  db = await openDb();
+  await reload();
+})();
+
+</script>
+</body>
+</html>
