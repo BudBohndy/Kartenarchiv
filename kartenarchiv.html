@@ -50,6 +50,7 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
   <div class="tabs"><button id="tColl" class="on">Sammlung</button><button id="tWish">Wunschliste</button><button id="tSets">Sets</button></div>
 </header>
 <main id="list"></main>
+<button class="fab pri" id="scanBtn" aria-label="Karte scannen" style="right:88px;font-size:26px">📷</button>
 <button class="fab pri" id="add" aria-label="Karte hinzufügen">+</button>
 
 <dialog id="dForm"><form method="dialog" id="form">
@@ -74,10 +75,10 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
   <div id="ocrOut" class="m"></div>
   <label>Name / Spieler / Motiv</label><input id="fName" required>
   <div class="row"><div><label>Set</label><input id="fSet" placeholder="z. B. Topps Chrome"></div><div><label>Jahr</label><input id="fYear" inputmode="numeric"></div></div>
-  <div class="row"><div><label>Nummer</label><input id="fNum"></div>
+  <div class="row"><div><label>Kartencode / Nummer (z. B. AA-BB1)</label><input id="fNum"></div>
   <div><label>Kategorie</label><select id="fCat"><option>Sport</option><option>Film</option><option>Serie</option><option>Sonstige</option></select></div></div>
   <label>Variante / Parallel (z. B. Gold, Crystal Silver)</label><input id="fVar" list="vars"><datalist id="vars"></datalist>
-  <label>Kartencode (Code, Barcode, Seriennummer)</label><input id="fCode">
+  <label>Seriennummer / Barcode (z. B. 5/25)</label><input id="fCode">
   <div class="row"><div><label>Zustand / Grading</label><input id="fCond" list="conds" placeholder="Raw, PSA 9 …"><datalist id="conds"><option>Raw</option><option>Near Mint</option><option>PSA 10</option><option>PSA 9</option><option>BGS 9.5</option></datalist></div><div><label>Anzahl</label><input id="fQty" type="number" min="1" value="1"></div></div>
   <div class="row"><div><label>Kaufpreis (€)</label><input id="fBuy" type="number" step="0.01"></div><div><label>Wunschpreis (€)</label><input id="fTarget" type="number" step="0.01"></div></div>
   <div class="row"><div><label>Marktpreis (€, selbst ermittelt)</label><input id="fMkt" type="number" step="0.01"></div><div><label>Stand</label><input id="fMktDate" type="date"></div></div>
@@ -88,6 +89,7 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
 <dialog id="dDet"><div id="det"></div></dialog>
 
 <dialog id="dSet"><div id="setBody"></div></dialog>
+<dialog id="dScan"><div id="scanBody"></div></dialog>
 
 <dialog id="dMenu"><div>
   <b>Einstellungen & Daten</b>
@@ -231,8 +233,8 @@ $('#fSet').oninput = refreshVars;
 
 function openForm(c, pre) {
   editing = c || null;
-  photoData = c ? c.photo || null : null;
-  photoBack = c ? c.photoBack || null : null;
+  photoData = c ? c.photo || null : (pre && pre.photo) || null;
+  photoBack = c ? c.photoBack || null : (pre && pre.photoBack) || null;
   ocrFront = null;
   ocrBack = null;
   $('#fTitle').textContent = c ? 'Karte bearbeiten' : view === 'wish' ? 'Neuer Wunsch' : 'Neue Karte';
@@ -361,6 +363,17 @@ async function runOcr() {
     const r = await worker.recognize(img);
     await worker.terminate();
     const text = r.data.text;
+    try {
+      const cm = findMatches(extractCodes(text), codeIndex(), false);
+      if (cm[0] && !$('#fNum').value) {
+        const en = cm[0].entries[0];
+        $('#fNum').value = en.items[0].n;
+        if (!$('#fName').value && en.items[0].name) $('#fName').value = en.items[0].name;
+        if (!$('#fSet').value && en.e.set) $('#fSet').value = en.e.set;
+        if (!$('#fYear').value && en.e.year) $('#fYear').value = en.e.year;
+        refreshVars();
+      }
+    } catch {}
     const y = text.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
     if (y && !$('#fYear').value) $('#fYear').value = y[1];
     const n = text.match(/(?:#|No\.?\s?)\s?(\d{1,4})\b/i) || text.match(/^\s*(\d{1,4})\s*$/m);
@@ -885,11 +898,263 @@ function showSet(key) {
   if (!$('#dSet').open) $('#dSet').showModal();
 }
 
+// ---------- Karten-Scanner: Code erkennen, mit Checklists abgleichen, bestätigen ----------
+const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+const normCode = (s) => String(s ?? '').toUpperCase().replace(/[‐‑‒–—−]/g, '-').replace(/[\s_]/g, '').replace(/^#/, '');
+const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-';
+const CONF = { O: '0', '0': 'O', I: '1', '1': 'I', S: '5', '5': 'S', B: '8', '8': 'B', Z: '2', '2': 'Z', G: '6', '6': 'G', L: '1', Q: '0', D: '0' };
+const sameCard = (e, it) => (c) => setKey(c) === e.key && numKey(c.number) === numKey(it.n) && (!it.variant || vKey(c.variant) === vKey(it.variant));
+
+// alle Checklist-Codes: Code -> [{ e: Set, items: Einträge mit diesem Code (Varianten) }]
+function codeIndex() {
+  const idx = new Map();
+  for (const e of setModel()) {
+    if (!e.list.length) continue;
+    const by = new Map();
+    for (const x of e.list) {
+      const k = normCode(x.n);
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(x);
+    }
+    for (const [k, items] of by) {
+      if (!idx.has(k)) idx.set(k, []);
+      idx.get(k).push({ e, items });
+    }
+  }
+  return idx;
+}
+
+// Kandidaten wie AA-BB1 aus dem erkannten Text holen (auch mit Leerzeichen um den Bindestrich)
+function extractCodes(text) {
+  const t = String(text).toUpperCase().replace(/[‐‑‒–—−]/g, '-');
+  const out = [];
+  const add = (c) => { if (!out.includes(c)) out.push(c); };
+  const re = /([A-Z0-9]{1,6})\s?-\s?([A-Z0-9]{1,8})/g;
+  let m;
+  while ((m = re.exec(t))) {
+    if (!/[A-Z]/.test(m[1] + m[2])) continue;
+    add(m[1] + '-' + m[2]);
+    for (let n = m[2].length - 1; n >= 2; n--) add(m[1] + '-' + m[2].slice(0, n)); // falls Text angeklebt ist
+  }
+  return out;
+}
+
+// Codes, die sich um ein Zeichen unterscheiden (typische Verwechslungen O/0, I/1, S/5, B/8 zuerst)
+function similar(code, idx) {
+  const out = new Map();
+  const add = (c, score) => { if (c !== code && idx.has(c) && (out.get(c) || 0) < score) out.set(c, score); };
+  for (let i = 0; i < code.length; i++) {
+    if (CONF[code[i]]) add(code.slice(0, i) + CONF[code[i]] + code.slice(i + 1), 2);
+    for (const ch of ALPHA) {
+      add(code.slice(0, i) + ch + code.slice(i + 1), 1);
+      add(code.slice(0, i) + ch + code.slice(i), 1);
+    }
+    add(code.slice(0, i) + code.slice(i + 1), 1);
+  }
+  for (const ch of ALPHA) add(code + ch, 1);
+  return out;
+}
+
+// Score: 3 = exakt, 2 = Verwechslung (z. B. S/5), 1 = ein Zeichen anders
+function findMatches(cands, idx, fuzzy = true) {
+  const res = new Map();
+  const put = (code, score) => {
+    const cur = res.get(code);
+    if (!cur || cur.score < score) res.set(code, { code, score, entries: idx.get(code) });
+  };
+  for (const c of cands) if (idx.has(c)) put(c, 3);
+  if (!res.size && fuzzy) for (const c of cands.slice(0, 12)) for (const [k, s] of similar(c, idx)) put(k, s);
+  return [...res.values()].sort((x, y) => y.score - x.score).slice(0, 8);
+}
+
+// Seriennummer wie 5/25 erkennen (hilft bei der Auswahl der Variante)
+function findSerial(text) {
+  const m = String(text).match(/(?:^|[^\d/])(\d{1,3})\s*\/\s*(\d{1,3})(?![\d/])/);
+  return m && +m[1] >= 1 && +m[1] <= +m[2] ? { n: +m[1], of: +m[2], txt: m[1] + '/' + m[2] } : null;
+}
+
+async function ocrText(src, codesOnly, invert) {
+  if (!window.Tesseract) await loadLib(TESS);
+  const img = await prep(src);
+  if (invert) {
+    const x = img.getContext('2d');
+    const d = x.getImageData(0, 0, img.width, img.height);
+    for (let i = 0; i < d.data.length; i += 4) d.data[i] = d.data[i + 1] = d.data[i + 2] = 255 - d.data[i];
+    x.putImageData(d, 0, 0);
+  }
+  const w = await Tesseract.createWorker(codesOnly ? 'eng' : 'eng+deu');
+  try {
+    await w.setParameters(codesOnly
+      ? { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/ ' }
+      : { tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });
+    return (await w.recognize(img)).data.text;
+  } finally {
+    await w.terminate();
+  }
+}
+
+let scan = null;
+const freshScan = () => ({ photo: null, big: null, text: '', codes: [], serial: null, matches: [], mi: 0, ei: 0, idx: null, busy: false, status: '', done: null, manualQ: '' });
+function openScan() {
+  scan = freshScan();
+  renderScan();
+  if (!$('#dScan').open) $('#dScan').showModal();
+}
+
+async function scanFile(f) {
+  Object.assign(scan, freshScan(), { busy: true });
+  scan.photo = await shrink(f);
+  scan.big = await shrink(f, 2000, 0.92);
+  scan.idx = codeIndex();
+  renderScan();
+  if (!scan.idx.size) { scan.busy = false; scan.status = 'Noch keine Checklists geladen. Lade im Tab „Sets“ eine Checklist-Datei, dann kann ich Codes abgleichen.'; return renderScan(); }
+  try {
+    const passes = [[true, false, 'Suche den Kartencode … (1 von 3)'], [true, true, 'Zweiter Versuch mit gedrehtem Kontrast … (2 von 3)'], [false, false, 'Dritter Versuch mit dem ganzen Text … (3 von 3)']];
+    for (const [co, inv, msg] of passes) {
+      const el = $('#scMsg');
+      if (el) el.textContent = msg;
+      scan.text += '\n' + (await ocrText(scan.big, co, inv));
+      scan.codes = extractCodes(scan.text);
+      scan.matches = findMatches(scan.codes, scan.idx);
+      if (scan.matches.length && scan.matches[0].score >= 3) break;
+    }
+    scan.serial = findSerial(scan.text);
+    if (!scan.matches.length) scan.status = scan.codes.length ? 'Gelesen, aber in keiner deiner Checklists gefunden: ' + scan.codes.slice(0, 4).join(', ') : 'Kein Kartencode erkannt.';
+  } catch (err) {
+    scan.status = 'Die Texterkennung konnte nicht geladen werden (Internet nötig). Du kannst den Code von Hand eingeben.';
+  }
+  scan.busy = false;
+  renderScan();
+}
+
+function renderScan() {
+  const s = scan;
+  const m = s.matches[s.mi];
+  const sel = m && m.entries[Math.min(s.ei, m.entries.length - 1)];
+  let h = '<h3 style="margin:0 0 8px">Karte scannen</h3>';
+  h += '<div class="bar" style="margin-top:0"><label class="btn" style="margin:0">📷 Kamera<input id="scCam" type="file" accept="image/*" capture="environment" hidden></label><label class="btn" style="margin:0">🖼 Galerie<input id="scGal" type="file" accept="image/*" hidden></label></div>';
+  if (!s.photo) h += '<p class="m">Fotografiere die Kartenrückseite gerade und scharf, sodass der Kartencode (z. B. AA-BB1) gut lesbar ist. Die App gleicht ihn mit deinen Checklists ab und fragt dich dann, ob es die richtige Karte ist.</p>';
+  else h += '<img class="big" src="' + s.photo + '" alt="" style="margin-top:10px">';
+  if (s.busy) h += '<div class="m" id="scMsg" style="margin:8px 0">Erkenne …</div>';
+  if (s.done) {
+    const d = s.done;
+    h += '<div class="card" style="display:block;margin-top:12px;border-color:var(--ok)"><b style="color:var(--ok)">✓ ' + esc(s.doneNote) + '</b><div class="t">' + esc(d.name) + '</div><div class="m">' + esc([d.year, d.set, d.number, d.variant].filter(Boolean).join(' · ')) + '</div></div>';
+    h += '<div class="bar"><button class="pri" id="scNext">📷 Nächste Karte</button><button id="scClose">Fertig</button></div>';
+  } else if (!s.busy) {
+    h += '<div class="row" style="margin-top:12px"><input id="scCode" placeholder="Code von Hand (z. B. AA-AS1)" value="' + esc(s.manualQ) + '" autocapitalize="characters"><button id="scGo" type="button" style="flex:none">Suchen</button></div>';
+    if (s.status) h += '<div class="m" style="margin-top:8px">' + esc(s.status) + '</div>';
+    if (sel) {
+      const items = sel.items;
+      const first = items[0];
+      const order = items.map((_, i) => i);
+      if (s.serial) order.sort((x, y) => (items[y].copies === s.serial.of) - (items[x].copies === s.serial.of));
+      const hit = s.serial ? items.filter((x) => x.copies === s.serial.of) : [];
+      const pre = hit.length === 1 ? items.indexOf(hit[0]) : -1;
+      const cat = sel.e.cat || (() => { try { return localStorage.getItem('lastCat'); } catch { return ''; } })() || 'Sport';
+      h += '<div class="card" style="display:block;margin-top:12px;border-color:var(--acc)"><div class="m">' + (m.score >= 3 ? 'Erkannter Code' : '⚠ Ähnlicher Code, bitte genau prüfen') + ': <b>' + esc(first.n) + '</b></div><div class="t">' + esc(first.name || '') + '</div><div class="m">' + esc(sel.e.title) + (first.group ? ' · ' + esc(first.group) : '') + (first.extra ? ' · ' + esc(first.extra) : '') + '</div></div>';
+      if (s.matches.length > 1) h += '<div class="m" style="margin-top:8px">Weitere mögliche Codes:</div>' + s.matches.map((x, i) => (i === s.mi ? '' : '<span class="chip" data-mi="' + i + '">' + esc(x.entries[0].items[0].n) + '</span>')).join('');
+      if (m.entries.length > 1) h += '<label>Dieser Code steht in mehreren Sets</label><select id="scSet">' + m.entries.map((en, i) => '<option value="' + i + '"' + (i === s.ei ? ' selected' : '') + '>' + esc(en.e.title) + '</option>').join('') + '</select>';
+      if (items.length > 1) h += '<label>Welche Variante hast du? (Farbe / Foil)</label><select id="scVar"><option value="">– bitte wählen –</option>' + order.map((i) => '<option value="' + i + '"' + (i === pre ? ' selected' : '') + '>' + esc(items[i].variant || 'Standard') + (items[i].copies ? ' · /' + items[i].copies : '') + (s.serial && items[i].copies === s.serial.of ? '  ← passt zu ' + s.serial.txt : '') + '</option>').join('') + '</select>';
+      else if (first.variant) h += '<div class="m" style="margin-top:8px">Variante: ' + esc(first.variant) + (first.copies ? ' · /' + first.copies : '') + '</div>';
+      h += '<div class="row"><div><label>Seriennummer (optional)</label><input id="scSer" value="' + esc(s.serial ? s.serial.txt : '') + '"></div><div><label>Anzahl</label><input id="scQty" type="number" min="1" value="1"></div></div>';
+      h += '<div class="row"><div><label>Kategorie</label><select id="scCat">' + ['Sport', 'Film', 'Serie', 'Sonstige'].map((c) => '<option' + (c === cat ? ' selected' : '') + '>' + c + '</option>').join('') + '</select></div><div><label>Foto speichern</label><select id="scPhoto"><option value="back">als Rückseite</option><option value="front">als Vorderseite</option><option value="none">nicht speichern</option></select></div></div>';
+      h += '<div class="m" id="scOwned" style="margin-top:8px"></div>';
+      h += '<p style="margin:12px 0 6px"><b>Ist das tatsächlich deine Karte? Soll sie hinzugefügt werden?</b></p><div class="bar" style="margin-top:0"><button class="pri" id="scYes">✓ Ja, hinzufügen</button><button id="scNew" style="display:none">Als zusätzliche Karte</button><button id="scNo">✗ Nein, andere Karte</button></div>';
+    } else if (s.photo) {
+      h += '<div class="bar"><button id="scManual">Neue Karte ohne Checklist anlegen</button></div>';
+    }
+    if (s.text.trim()) h += '<details style="margin-top:10px"><summary class="m">Gelesener Text</summary><pre class="m" style="white-space:pre-wrap">' + esc(s.text.trim().slice(0, 1500)) + '</pre></details>';
+    h += '<div class="bar"><button id="scClose">Schließen</button></div>';
+  }
+  $('#scanBody').innerHTML = h;
+  bindScan(s.done || s.busy ? null : sel);
+}
+
+function bindScan(sel) {
+  const s = scan;
+  const pick = (ev) => { const f = ev.target.files[0]; ev.target.value = ''; if (f) scanFile(f); };
+  if ($('#scCam')) $('#scCam').onchange = pick;
+  if ($('#scGal')) $('#scGal').onchange = pick;
+  if ($('#scClose')) $('#scClose').onclick = () => $('#dScan').close();
+  if ($('#scNext')) $('#scNext').onclick = () => { scan = freshScan(); renderScan(); $('#scCam').click(); };
+  if ($('#scGo')) $('#scGo').onclick = () => {
+    const v = normCode($('#scCode').value);
+    if (!v) return;
+    if (!s.idx) s.idx = codeIndex();
+    s.manualQ = v;
+    s.matches = findMatches([v], s.idx, /[A-Z]/.test(v));
+    s.mi = 0;
+    s.ei = 0;
+    s.status = s.matches.length ? '' : 'Der Code „' + v + '“ steht in keiner deiner Checklists.';
+    renderScan();
+  };
+  if ($('#scCode')) $('#scCode').onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('#scGo').click(); } };
+  if ($('#scManual')) $('#scManual').onclick = () => {
+    $('#dScan').close();
+    openForm(null, { number: s.codes[0] || '', photoBack: s.photo, code: s.serial ? s.serial.txt : '' });
+  };
+  document.querySelectorAll('#scanBody [data-mi]').forEach((el) => (el.onclick = () => { s.mi = +el.dataset.mi; s.ei = 0; renderScan(); }));
+  if (!sel) return;
+  if ($('#scSet')) $('#scSet').onchange = (ev) => { s.ei = +ev.target.value; renderScan(); };
+  if ($('#scNo')) $('#scNo').onclick = () => {
+    s.matches.splice(s.mi, 1);
+    s.mi = 0;
+    s.ei = 0;
+    s.status = s.matches.length ? 'Okay, hier der nächste Vorschlag.' : 'Keine weiteren Vorschläge. Gib den Code von Hand ein oder lege die Karte ohne Checklist an.';
+    renderScan();
+  };
+  const items = sel.items;
+  const cur = () => (items.length > 1 ? ($('#scVar').value === '' ? null : items[+$('#scVar').value]) : items[0]);
+  const refresh = () => {
+    const it = cur();
+    const note = $('#scOwned');
+    $('#scNew').style.display = 'none';
+    $('#scYes').textContent = '✓ Ja, hinzufügen';
+    note.textContent = '';
+    if (!it) return;
+    const same = sameCard(sel.e, it);
+    const owned = cards.find((c) => !c.wish && same(c));
+    if (owned) { note.textContent = 'Schon in deiner Sammlung (×' + (owned.qty || 1) + ').'; $('#scYes').textContent = '✓ Ja, Anzahl erhöhen'; $('#scNew').style.display = ''; }
+    else if (cards.find((c) => c.wish && same(c))) note.textContent = 'Steht auf deiner Wunschliste und wird in die Sammlung verschoben.';
+  };
+  if ($('#scVar')) $('#scVar').onchange = refresh;
+  refresh();
+  const add = async (asNew) => {
+    const it = cur();
+    if (!it) return alert('Bitte zuerst die Variante wählen.');
+    const e = sel.e;
+    const same = sameCard(e, it);
+    const qty = Math.max(1, parseInt($('#scQty').value, 10) || 1);
+    const target = $('#scPhoto').value;
+    const cat = $('#scCat').value;
+    try { localStorage.setItem('lastCat', cat); } catch {}
+    const ser = $('#scSer').value.trim();
+    const img = target === 'front' ? { photo: s.photo } : target === 'back' ? { photoBack: s.photo } : {};
+    const owned = asNew ? null : cards.find((c) => !c.wish && same(c));
+    const wished = asNew || owned ? null : cards.find((c) => c.wish && same(c));
+    let card;
+    let note = 'Hinzugefügt';
+    if (owned) { card = owned; card.qty = (owned.qty || 1) + qty; note = 'Anzahl erhöht auf ×' + card.qty; }
+    else if (wished) { card = wished; card.wish = false; card.qty = qty; note = 'Von der Wunschliste in die Sammlung verschoben'; }
+    else card = { id: crypto.randomUUID(), createdAt: Date.now(), wish: false, name: it.name || 'Nr. ' + it.n, set: e.set || '', year: e.year || '', number: it.n, variant: it.variant || '', category: cat, qty, condition: '', code: '', notes: [it.group, it.extra].filter(Boolean).join(' · '), photo: null, photoBack: null, buyPrice: null, targetPrice: null, marketPrice: null, marketDate: '' };
+    for (const k of Object.keys(img)) if (!card[k]) card[k] = img[k];
+    if (ser && !card.code) card.code = ser;
+    await putCard(card);
+    await reload();
+    s.done = card;
+    s.doneNote = note;
+    renderScan();
+  };
+  $('#scYes').onclick = () => add(false);
+  $('#scNew').onclick = () => add(true);
+}
+
 // ---------- Start ----------
 $('#tColl').onclick = () => { view = 'coll'; render(); };
 $('#tWish').onclick = () => { view = 'wish'; render(); };
 $('#tSets').onclick = () => { view = 'sets'; render(); };
 $('#add').onclick = () => openForm(null);
+$('#scanBtn').onclick = openScan;
 $('#q').oninput = render;
 async function reload() { cards = await getAll(); sets = await getAllSets(); render(); }
 (async () => {
