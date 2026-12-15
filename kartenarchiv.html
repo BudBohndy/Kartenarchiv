@@ -125,6 +125,7 @@ const delCard = (id) => wrap(store('readwrite').delete(id));
 const sstore = (m) => db.transaction('sets', m).objectStore('sets');
 const getAllSets = () => wrap(sstore('readonly').getAll());
 const putSet = (s) => wrap(sstore('readwrite').put(s));
+const delSet = (k) => wrap(sstore('readwrite').delete(k));
 
 let cards = [];
 let sets = [];
@@ -816,7 +817,18 @@ function showSet(key) {
     <div class="m" id="sInfo" style="margin:8px 0"></div>
     <div id="sGrid"></div>
     <div class="bar"><button id="sMiss">Fehlende (gefiltert) kopieren</button><button id="sWish">Fehlende (gefiltert) → Wunschliste</button></div>` : ''}
-    <div class="bar"><button id="sClose">Schließen</button></div>`;
+    <div class="bar"><button class="dng" id="sDelSet">Set löschen</button><button id="sClose">Schließen</button></div>`;
+  $('#sDelSet').onclick = async () => {
+    const mine = cards.filter((c) => setKey(c) === e.key);
+    if (!confirm('Set „' + e.title + '“ und seine Checklist löschen?')) return;
+    let delCards = false;
+    if (mine.length) delCards = confirm(mine.length + ' Karten (Sammlung und Wunschliste) gehören zu diesem Set.\n\nOK = diese Karten ebenfalls löschen\nAbbrechen = Karten behalten (das Set bleibt dann ohne Checklist in der Liste)');
+    await delSet(e.key);
+    if (delCards) for (const c of mine) await delCard(c.id);
+    sets = await getAllSets();
+    await reload();
+    $('#dSet').close();
+  };
   $('#sFind').href = 'https://www.google.com/search?q=' + enc(e.title + ' checklist');
   $('#sClose').onclick = () => $('#dSet').close();
   let pending = null;
@@ -1084,6 +1096,7 @@ function openScan() {
   scan = freshScan();
   renderScan();
   if (!$('#dScan').open) $('#dScan').showModal();
+  startLive(); // direkt scannen, ohne Foto
 }
 
 async function scanFile(f) {
@@ -1266,7 +1279,7 @@ async function liveLoop(L) {
         for (const m of findMatches(extractCodes(t), L.my.idx, false)) {
           const n = (hits.get(m.code) || 0) + 1;
           hits.set(m.code, n);
-          if (n >= 2) found = m.code;
+          if (n >= 1 && m.code.length >= 4) found = m.code; // erste sichere Erkennung genügt, danach wird nachgefragt
           else say('Möglicher Code: ' + m.code + ' – bitte ruhig halten …');
         }
       }
@@ -1279,13 +1292,13 @@ async function liveLoop(L) {
 
 function renderLive() {
   let h = '<h3 style="margin:0 0 8px">Live-Scan</h3>';
-  h += '<p class="m" style="margin:0 0 8px">Halte die Kartenrückseite so in den Rahmen, dass die Ecken mit dem Code in den gestrichelten Feldern liegen. Die App liest laufend mit, ein Foto ist nicht nötig.</p>';
+  h += '<p class="m" style="margin:0 0 8px">Halte die Kartenrückseite so in den Rahmen, dass die Ecken mit dem Code in den gestrichelten Feldern liegen. Die App liest laufend mit und stoppt beim ersten erkannten Code. Danach fragt sie, ob es die richtige Karte ist.</p>';
   h += '<div id="lvWrap" style="position:relative;overflow:hidden;border-radius:10px;background:#000;aspect-ratio:3/4"><video id="lvVideo" playsinline muted autoplay style="width:100%;height:100%;display:block;object-fit:contain"></video>';
   h += '<div id="lvGuide" style="position:absolute;left:10%;top:7%;width:80%;height:86%;border:2px solid var(--acc);border-radius:8px;box-shadow:0 0 0 999px rgba(0,0,0,.45)">';
   h += ZONES.map((z) => '<div style="position:absolute;left:' + z.x * 100 + '%;top:' + z.y * 100 + '%;width:' + z.w * 100 + '%;height:' + z.h * 100 + '%;border:1px dashed rgba(255,255,255,.5);box-sizing:border-box"></div>').join('');
   h += '</div></div>';
   h += '<div class="m" id="lvMsg" style="margin:8px 0">Kamera wird gestartet …</div>';
-  h += '<div class="bar" style="margin-top:0"><button class="pri" id="lvShot">📸 Jetzt prüfen</button><button id="lvTorch" style="display:none">🔦 Licht</button><button id="lvStop">Stopp</button></div>';
+  h += '<div class="bar" style="margin-top:0"><button class="pri" id="lvShot">📸 Jetzt prüfen</button><button id="lvTorch" style="display:none">🔦 Licht</button><button id="lvStop">Foto / Galerie statt Live</button></div>';
   $('#scanBody').innerHTML = h;
 }
 
