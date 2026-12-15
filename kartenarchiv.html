@@ -924,19 +924,20 @@ function codeIndex() {
   return idx;
 }
 
-// Kandidaten wie AA-BB1 aus dem erkannten Text holen (auch mit Leerzeichen um den Bindestrich)
+// Kandidaten wie AA-BB1 aus dem erkannten Text holen; häufig gelesene zuerst
 function extractCodes(text) {
   const t = String(text).toUpperCase().replace(/[‐‑‒–—−]/g, '-');
-  const out = [];
-  const add = (c) => { if (!out.includes(c)) out.push(c); };
+  const score = new Map();
+  const add = (c, w) => score.set(c, (score.get(c) || 0) + w);
   const re = /([A-Z0-9]{1,6})\s?-\s?([A-Z0-9]{1,8})/g;
   let m;
   while ((m = re.exec(t))) {
     if (!/[A-Z]/.test(m[1] + m[2])) continue;
-    add(m[1] + '-' + m[2]);
-    for (let n = m[2].length - 1; n >= 2; n--) add(m[1] + '-' + m[2].slice(0, n)); // falls Text angeklebt ist
+    add(m[1] + '-' + m[2], 1);
+    for (let n = m[2].length - 1; n >= 2; n--) add(m[1] + '-' + m[2].slice(0, n), 0.01); // falls Text angeklebt ist
   }
-  return out;
+  const order = [...score.keys()];
+  return order.sort((a, b) => score.get(b) - score.get(a) || order.indexOf(a) - order.indexOf(b));
 }
 
 // Codes, die sich um ein Zeichen unterscheiden (typische Verwechslungen O/0, I/1, S/5, B/8 zuerst)
@@ -955,6 +956,18 @@ function similar(code, idx) {
   return out;
 }
 
+// Präfix (Teil vor dem Bindestrich) kommt in den Checklists vor, auch mit einer Verwechslung wie O/0
+function knownPrefix(c, idx) {
+  if (!idx.pre) {
+    idx.pre = new Set();
+    for (const k of idx.keys()) { const i = k.indexOf('-'); if (i > 0) idx.pre.add(k.slice(0, i)); }
+  }
+  const p = c.split('-')[0];
+  if (!c.includes('-') || !idx.pre.size || idx.pre.has(p)) return true;
+  for (let i = 0; i < p.length; i++) if (CONF[p[i]] && idx.pre.has(p.slice(0, i) + CONF[p[i]] + p.slice(i + 1))) return true;
+  return false;
+}
+
 // Score: 3 = exakt, 2 = Verwechslung (z. B. S/5), 1 = ein Zeichen anders
 function findMatches(cands, idx, fuzzy = true) {
   const res = new Map();
@@ -963,7 +976,7 @@ function findMatches(cands, idx, fuzzy = true) {
     if (!cur || cur.score < score) res.set(code, { code, score, entries: idx.get(code) });
   };
   for (const c of cands) if (idx.has(c)) put(c, 3);
-  if (!res.size && fuzzy) for (const c of cands.slice(0, 12)) for (const [k, s] of similar(c, idx)) put(k, s);
+  if (!res.size && fuzzy) for (const c of cands.slice(0, 12)) if (knownPrefix(c, idx)) for (const [k, sc] of similar(c, idx)) put(k, sc);
   return [...res.values()].sort((x, y) => y.score - x.score).slice(0, 8);
 }
 
@@ -973,73 +986,323 @@ function findSerial(text) {
   return m && +m[1] >= 1 && +m[1] <= +m[2] ? { n: +m[1], of: +m[2], txt: m[1] + '/' + m[2] } : null;
 }
 
-async function ocrText(src, codesOnly, invert) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const loadImg = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+
+// Ecken und Randstreifen, in denen Codes meist stehen (Anteile von Breite/Höhe der Karte)
+const ZONES = [
+  { n: 'unten links', x: 0, y: 0.7, w: 0.5, h: 0.3 },
+  { n: 'unten rechts', x: 0.5, y: 0.7, w: 0.5, h: 0.3 },
+  { n: 'oben links', x: 0, y: 0, w: 0.5, h: 0.3 },
+  { n: 'oben rechts', x: 0.5, y: 0, w: 0.5, h: 0.3 },
+];
+
+// Ausschnitt einer Zone ausschneiden und vergrößern (src = Bild, Canvas oder Video; rect = Kartenbereich in Pixeln)
+function zoneCanvas(src, rect, z, targetW) {
+  const sx = rect.x + z.x * rect.w, sy = rect.y + z.y * rect.h, sw = z.w * rect.w, sh = z.h * rect.h;
+  const k = Math.min(3, Math.max(0.5, targetW / sw));
+  const c = document.createElement('canvas');
+  c.width = Math.max(8, Math.round(sw * k));
+  c.height = Math.max(8, Math.round(sh * k));
+  c.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+
+// Bildvarianten für schwierige Karten: gray = Kontrast gedehnt, dark = dunkle Schrift auf hellem Grund,
+// light = helle Schrift auf dunklem/foliertem Grund (lokale Schwelle, kommt mit Glanz und Verläufen besser klar)
+function variant(src, kind) {
+  const P = 24, sw = src.width, sh = src.height, W = sw + 2 * P, H = sh + 2 * P;
+  const sd = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sw, sh).data;
+  const g = new Uint8Array(sw * sh);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (sd[i] * 299 + sd[i + 1] * 587 + sd[i + 2] * 114) / 1000;
+  const o = new Uint8Array(sw * sh);
+  const hist = new Array(256).fill(0);
+  for (const v of g) hist[v]++;
+  let lo = 0, hi = 255, s = 0;
+  while (lo < 255 && (s += hist[lo]) < g.length * 0.02) lo++;
+  s = 0;
+  while (hi > 0 && (s += hist[hi]) < g.length * 0.02) hi--;
+  const range = Math.max(1, hi - lo);
+  if (kind === 'gray') {
+    for (let j = 0; j < g.length; j++) o[j] = Math.max(0, Math.min(255, ((g[j] - lo) * 255) / range));
+  } else {
+    const iw = sw + 1;
+    const I = new Float64Array(iw * (sh + 1));
+    for (let y = 0; y < sh; y++) {
+      let row = 0;
+      for (let x = 0; x < sw; x++) { row += g[y * sw + x]; I[(y + 1) * iw + x + 1] = I[y * iw + x + 1] + row; }
+    }
+    const r = Math.max(12, Math.round(sw / 45));
+    const delta = Math.max(16, range * 0.25); // Folienmuster und Rauschen sollen nicht als Schrift zählen
+    for (let y = 0; y < sh; y++) {
+      const y0 = Math.max(0, y - r), y1 = Math.min(sh, y + r + 1);
+      for (let x = 0; x < sw; x++) {
+        const x0 = Math.max(0, x - r), x1 = Math.min(sw, x + r + 1);
+        const mean = (I[y1 * iw + x1] - I[y0 * iw + x1] - I[y1 * iw + x0] + I[y0 * iw + x0]) / ((x1 - x0) * (y1 - y0));
+        const v = g[y * sw + x];
+        o[y * sw + x] = (kind === 'dark' ? v < mean - delta : v > mean + delta) ? 0 : 255;
+      }
+    }
+  }
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const x = c.getContext('2d');
+  const im = x.createImageData(W, H);
+  im.data.fill(255);
+  for (let y = 0; y < sh; y++) for (let xx = 0; xx < sw; xx++) {
+    const p = ((y + P) * W + xx + P) * 4;
+    im.data[p] = im.data[p + 1] = im.data[p + 2] = o[y * sw + xx];
+  }
+  x.putImageData(im, 0, 0);
+  return c;
+}
+
+// Reihenfolge der Bildvarianten je nach Helligkeit des Ausschnitts (helle Schrift auf dunklem Grund zuerst, wenn dunkel)
+function kindsFor(c) {
+  const d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+  let sum = 0, n = 0;
+  for (let i = 0; i < d.length; i += 64) { sum += d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114; n++; }
+  return sum / n < 120 ? ['light', 'dark', 'gray'] : ['dark', 'light', 'gray'];
+}
+
+async function makeWorker(codesOnly) {
   if (!window.Tesseract) await loadLib(TESS);
-  const img = await prep(src);
-  if (invert) {
-    const x = img.getContext('2d');
-    const d = x.getImageData(0, 0, img.width, img.height);
-    for (let i = 0; i < d.data.length; i += 4) d.data[i] = d.data[i + 1] = d.data[i + 2] = 255 - d.data[i];
-    x.putImageData(d, 0, 0);
-  }
   const w = await Tesseract.createWorker(codesOnly ? 'eng' : 'eng+deu');
-  try {
-    await w.setParameters(codesOnly
-      ? { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/ ' }
-      : { tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });
-    return (await w.recognize(img)).data.text;
-  } finally {
-    await w.terminate();
-  }
+  await w.setParameters(codesOnly
+    ? { tessedit_pageseg_mode: '11', tessedit_char_whitelist: ALPHA + '/ ' }
+    : { tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });
+  return w;
 }
 
 let scan = null;
-const freshScan = () => ({ photo: null, big: null, text: '', codes: [], serial: null, matches: [], mi: 0, ei: 0, idx: null, busy: false, status: '', done: null, manualQ: '' });
+let live = null;
+let lastMode = 'photo';
+const freshScan = () => ({ photo: null, big: null, text: '', codes: [], serial: null, matches: [], mi: 0, ei: 0, idx: null, busy: false, live: false, cancel: false, status: '', done: null, manualQ: '' });
 function openScan() {
+  stopLive();
   scan = freshScan();
   renderScan();
   if (!$('#dScan').open) $('#dScan').showModal();
 }
 
 async function scanFile(f) {
-  Object.assign(scan, freshScan(), { busy: true });
-  scan.photo = await shrink(f);
-  scan.big = await shrink(f, 2000, 0.92);
-  scan.idx = codeIndex();
+  stopLive();
+  const my = (scan = Object.assign(freshScan(), { busy: true, idx: codeIndex() }));
   renderScan();
-  if (!scan.idx.size) { scan.busy = false; scan.status = 'Noch keine Checklists geladen. Lade im Tab „Sets“ eine Checklist-Datei, dann kann ich Codes abgleichen.'; return renderScan(); }
-  try {
-    const passes = [[true, false, 'Suche den Kartencode … (1 von 3)'], [true, true, 'Zweiter Versuch mit gedrehtem Kontrast … (2 von 3)'], [false, false, 'Dritter Versuch mit dem ganzen Text … (3 von 3)']];
-    for (const [co, inv, msg] of passes) {
-      const el = $('#scMsg');
-      if (el) el.textContent = msg;
-      scan.text += '\n' + (await ocrText(scan.big, co, inv));
-      scan.codes = extractCodes(scan.text);
-      scan.matches = findMatches(scan.codes, scan.idx);
-      if (scan.matches.length && scan.matches[0].score >= 3) break;
-    }
-    scan.serial = findSerial(scan.text);
-    if (!scan.matches.length) scan.status = scan.codes.length ? 'Gelesen, aber in keiner deiner Checklists gefunden: ' + scan.codes.slice(0, 4).join(', ') : 'Kein Kartencode erkannt.';
-  } catch (err) {
-    scan.status = 'Die Texterkennung konnte nicht geladen werden (Internet nötig). Du kannst den Code von Hand eingeben.';
+  my.photo = await shrink(f);
+  my.big = await shrink(f, 3200, 0.92);
+  if (scan !== my) return;
+  renderScan();
+  if (!my.idx.size) { my.busy = false; my.status = 'Noch keine Checklists geladen. Lade im Tab „Sets“ eine Checklist-Datei, dann kann ich Codes abgleichen.'; return renderScan(); }
+  try { await scanImage(my); } catch (err) {
+    my.status = 'Die Texterkennung konnte nicht geladen werden (Internet nötig). Du kannst den Code von Hand eingeben.';
   }
-  scan.busy = false;
+  if (scan !== my || my.cancel) return;
+  my.serial = findSerial(my.text);
+  if (!my.matches.length) my.matches = findMatches(my.codes, my.idx, true);
+  if (!my.matches.length && !my.status) my.status = my.codes.length ? 'Gelesen, aber in keiner deiner Checklists gefunden: ' + my.codes.slice(0, 4).join(', ') : 'Kein Kartencode erkannt. Tipp: Karte gerade, ohne Spiegelung und mit viel Licht aufnehmen, oder den Live-Scan probieren.';
+  my.busy = false;
   renderScan();
+}
+
+// Stufe 1: Ecken (vergrößert, drei Bildvarianten), Stufe 2: ganzes Bild nur Code-Zeichen, Stufe 3: allgemeiner Text
+async function scanImage(my) {
+  const img = await loadImg(my.big);
+  const rect = { x: 0, y: 0, w: img.width, h: img.height };
+  const ok = () => scan === my && !my.cancel;
+  const say = (m) => { const el = $('#scMsg'); if (el && ok()) el.textContent = m; };
+  const add = (t) => {
+    my.text += '\n' + t;
+    my.codes = extractCodes(my.text);
+    my.matches = findMatches(my.codes, my.idx, false);
+    return my.matches.length > 0 && my.matches[0].score >= 3;
+  };
+  let hit = false;
+  const w = await makeWorker(true);
+  try {
+    const zc = ZONES.map((z) => zoneCanvas(img, rect, z, 1500));
+    const ks = zc.map(kindsFor);
+    for (let ki = 0; ki < 3 && !hit && ok(); ki++) {
+      for (let zi = 0; zi < ZONES.length && ok(); zi++) {
+        say('Suche den Code in den Ecken … (' + ZONES[zi].n + ')');
+        if (add((await w.recognize(variant(zc[zi], ks[zi][ki]))).data.text)) hit = true; // restliche Ecken noch mitlesen (Seriennummer)
+      }
+    }
+    if (!hit && ok()) {
+      say('Suche auf der ganzen Karte …');
+      hit = add((await w.recognize(await prep(my.big))).data.text);
+    }
+  } finally { await w.terminate(); }
+  if (!hit && ok()) {
+    const w2 = await makeWorker(false);
+    try {
+      say('Letzter Versuch mit dem ganzen Text …');
+      add((await w2.recognize(await prep(my.big))).data.text);
+    } finally { await w2.terminate(); }
+  }
+}
+
+// ---------- Live-Scan: Kamera läuft, Ecken der Karte werden laufend gelesen, kein Foto nötig ----------
+const GUIDE = 0.714; // Breite/Höhe einer Standardkarte
+function guideRect(vw, vh) {
+  let h = vh * 0.86, w = h * GUIDE;
+  if (w > vw * 0.92) { w = vw * 0.92; h = w / GUIDE; }
+  return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
+}
+
+function frameCanvas(v, g, max) {
+  const m = 0.03;
+  const sx = Math.max(0, g.x - g.w * m), sy = Math.max(0, g.y - g.h * m);
+  const sw = Math.min(v.videoWidth - sx, g.w * (1 + 2 * m)), sh = Math.min(v.videoHeight - sy, g.h * (1 + 2 * m));
+  const k = Math.min(1, max / Math.max(sw, sh));
+  const c = document.createElement('canvas');
+  c.width = Math.round(sw * k);
+  c.height = Math.round(sh * k);
+  c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+
+function stopLive() {
+  const L = live;
+  live = null;
+  if (!L) return;
+  L.stop = true;
+  try { L.stream && L.stream.getTracks().forEach((t) => t.stop()); } catch {}
+  if (L.worker) L.worker.terminate().catch(() => {});
+}
+
+async function startLive() {
+  stopLive();
+  lastMode = 'live';
+  const my = (scan = Object.assign(freshScan(), { live: true, idx: codeIndex() }));
+  if (!my.idx.size) { my.live = false; my.status = 'Noch keine Checklists geladen. Lade im Tab „Sets“ eine Checklist-Datei, dann kann ich Codes abgleichen.'; return renderScan(); }
+  renderScan();
+  const L = (live = { my, stop: false, tick: 0, v: $('#lvVideo'), stream: null, worker: null });
+  const fail = (msg) => { if (live !== L) return; stopLive(); my.live = false; my.status = msg; renderScan(); };
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Kamera-Zugriff ist nur über HTTPS möglich.');
+    L.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (err) {
+    return fail('Kamera nicht verfügbar (' + (err && err.message ? err.message : err) + '). Erlaube den Kamerazugriff im Browser oder nutze 📷 Kamera / 🖼 Galerie.');
+  }
+  if (live !== L) { L.stream.getTracks().forEach((t) => t.stop()); return; }
+  L.track = L.stream.getVideoTracks()[0];
+  const v = L.v;
+  v.srcObject = L.stream;
+  const place = () => {
+    if (!v.videoWidth) return;
+    const g = guideRect(v.videoWidth, v.videoHeight);
+    $('#lvWrap').style.aspectRatio = v.videoWidth + ' / ' + v.videoHeight;
+    const s = $('#lvGuide').style;
+    s.left = (g.x / v.videoWidth) * 100 + '%';
+    s.top = (g.y / v.videoHeight) * 100 + '%';
+    s.width = (g.w / v.videoWidth) * 100 + '%';
+    s.height = (g.h / v.videoHeight) * 100 + '%';
+  };
+  v.onloadedmetadata = place;
+  try { await v.play(); } catch {}
+  place();
+  try {
+    const caps = (L.track.getCapabilities && L.track.getCapabilities()) || {};
+    if (caps.focusMode && caps.focusMode.includes('continuous')) await L.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+    if (caps.torch && $('#lvTorch')) {
+      $('#lvTorch').style.display = '';
+      let on = false;
+      $('#lvTorch').onclick = async () => { on = !on; try { await L.track.applyConstraints({ advanced: [{ torch: on }] }); } catch {} };
+    }
+  } catch {}
+  $('#lvStop').onclick = () => { stopLive(); scan = freshScan(); renderScan(); };
+  $('#lvShot').onclick = () => liveShot(L);
+  liveLoop(L);
+}
+
+async function liveShot(L) {
+  const v = L.v;
+  if (live !== L || !v.videoWidth) return;
+  const c = frameCanvas(v, guideRect(v.videoWidth, v.videoHeight), 3200);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
+  stopLive();
+  scanFile(blob);
+}
+
+function finishLive(L, text, code) {
+  const v = L.v;
+  const g = guideRect(v.videoWidth, v.videoHeight);
+  const photo = frameCanvas(v, g, 900).toDataURL('image/jpeg', 0.8);
+  const big = frameCanvas(v, g, 3200).toDataURL('image/jpeg', 0.92);
+  const idx = L.my.idx;
+  stopLive();
+  const my = (scan = Object.assign(freshScan(), { photo, big, idx, text }));
+  my.codes = extractCodes(text);
+  my.matches = findMatches(my.codes, idx, false);
+  const i = my.matches.findIndex((m) => m.code === code);
+  if (i > 0) my.matches.unshift(my.matches.splice(i, 1)[0]);
+  my.serial = findSerial(text);
+  renderScan();
+}
+
+async function liveLoop(L) {
+  const say = (m) => { const el = $('#lvMsg'); if (el && live === L) el.textContent = m; };
+  try {
+    say('Lade Texterkennung … (beim ersten Mal dauert das etwas)');
+    const w = await makeWorker(true);
+    if (L.stop) { w.terminate().catch(() => {}); return; }
+    L.worker = w;
+    const hits = new Map();
+    let text = '';
+    while (!L.stop) {
+      const v = L.v;
+      if (!v.videoWidth) { await sleep(150); continue; }
+      const tick = L.tick++ % 3;
+      let found = null;
+      for (const z of ZONES) {
+        if (L.stop) return;
+        say('Halte die Rückseite in den Rahmen … (' + z.n + ')');
+        const zc = zoneCanvas(v, guideRect(v.videoWidth, v.videoHeight), z, 1200);
+        const t = (await w.recognize(variant(zc, kindsFor(zc)[tick]))).data.text;
+        if (L.stop) return;
+        text = (text + '\n' + t).slice(-4000);
+        for (const m of findMatches(extractCodes(t), L.my.idx, false)) {
+          const n = (hits.get(m.code) || 0) + 1;
+          hits.set(m.code, n);
+          if (n >= 2) found = m.code;
+          else say('Möglicher Code: ' + m.code + ' – bitte ruhig halten …');
+        }
+      }
+      if (found) return finishLive(L, text, found); // erst nach allen Ecken, damit eine Seriennummer mitgelesen wird
+    }
+  } catch (err) {
+    if (live === L && !L.stop) { stopLive(); L.my.live = false; L.my.status = 'Live-Scan ist fehlgeschlagen (Internet für die Texterkennung nötig?). Nutze 📷 Kamera oder 🖼 Galerie.'; renderScan(); }
+  }
+}
+
+function renderLive() {
+  let h = '<h3 style="margin:0 0 8px">Live-Scan</h3>';
+  h += '<p class="m" style="margin:0 0 8px">Halte die Kartenrückseite so in den Rahmen, dass die Ecken mit dem Code in den gestrichelten Feldern liegen. Die App liest laufend mit, ein Foto ist nicht nötig.</p>';
+  h += '<div id="lvWrap" style="position:relative;overflow:hidden;border-radius:10px;background:#000;aspect-ratio:3/4"><video id="lvVideo" playsinline muted autoplay style="width:100%;height:100%;display:block;object-fit:contain"></video>';
+  h += '<div id="lvGuide" style="position:absolute;left:10%;top:7%;width:80%;height:86%;border:2px solid var(--acc);border-radius:8px;box-shadow:0 0 0 999px rgba(0,0,0,.45)">';
+  h += ZONES.map((z) => '<div style="position:absolute;left:' + z.x * 100 + '%;top:' + z.y * 100 + '%;width:' + z.w * 100 + '%;height:' + z.h * 100 + '%;border:1px dashed rgba(255,255,255,.5);box-sizing:border-box"></div>').join('');
+  h += '</div></div>';
+  h += '<div class="m" id="lvMsg" style="margin:8px 0">Kamera wird gestartet …</div>';
+  h += '<div class="bar" style="margin-top:0"><button class="pri" id="lvShot">📸 Jetzt prüfen</button><button id="lvTorch" style="display:none">🔦 Licht</button><button id="lvStop">Stopp</button></div>';
+  $('#scanBody').innerHTML = h;
 }
 
 function renderScan() {
   const s = scan;
+  if (s.live) return renderLive();
   const m = s.matches[s.mi];
   const sel = m && m.entries[Math.min(s.ei, m.entries.length - 1)];
   let h = '<h3 style="margin:0 0 8px">Karte scannen</h3>';
-  h += '<div class="bar" style="margin-top:0"><label class="btn" style="margin:0">📷 Kamera<input id="scCam" type="file" accept="image/*" capture="environment" hidden></label><label class="btn" style="margin:0">🖼 Galerie<input id="scGal" type="file" accept="image/*" hidden></label></div>';
-  if (!s.photo) h += '<p class="m">Fotografiere die Kartenrückseite gerade und scharf, sodass der Kartencode (z. B. AA-BB1) gut lesbar ist. Die App gleicht ihn mit deinen Checklists ab und fragt dich dann, ob es die richtige Karte ist.</p>';
+  h += '<div class="bar" style="margin-top:0"><label class="btn" style="margin:0">📷 Kamera<input id="scCam" type="file" accept="image/*" capture="environment" hidden></label><label class="btn" style="margin:0">🖼 Galerie<input id="scGal" type="file" accept="image/*" hidden></label><button id="scLive" type="button">🎥 Live-Scan</button></div>';
+  if (!s.photo) h += '<p class="m">Fotografiere die Kartenrückseite gerade und scharf oder nutze den Live-Scan (ohne Foto). Die App sucht den Kartencode (z. B. AA-BB1) zuerst in den Ecken, gleicht ihn mit deinen Checklists ab und fragt dich dann, ob es die richtige Karte ist.</p>';
   else h += '<img class="big" src="' + s.photo + '" alt="" style="margin-top:10px">';
-  if (s.busy) h += '<div class="m" id="scMsg" style="margin:8px 0">Erkenne …</div>';
+  if (s.busy) h += '<div class="m" id="scMsg" style="margin:8px 0">Erkenne …</div><div class="bar" style="margin-top:0"><button id="scStop">Abbrechen</button></div>';
   if (s.done) {
     const d = s.done;
     h += '<div class="card" style="display:block;margin-top:12px;border-color:var(--ok)"><b style="color:var(--ok)">✓ ' + esc(s.doneNote) + '</b><div class="t">' + esc(d.name) + '</div><div class="m">' + esc([d.year, d.set, d.number, d.variant].filter(Boolean).join(' · ')) + '</div></div>';
-    h += '<div class="bar"><button class="pri" id="scNext">📷 Nächste Karte</button><button id="scClose">Fertig</button></div>';
+    h += '<div class="bar"><button class="pri" id="scNext">' + (lastMode === 'live' ? '🎥' : '📷') + ' Nächste Karte</button><button id="scClose">Fertig</button></div>';
   } else if (!s.busy) {
     h += '<div class="row" style="margin-top:12px"><input id="scCode" placeholder="Code von Hand (z. B. AA-AS1)" value="' + esc(s.manualQ) + '" autocapitalize="characters"><button id="scGo" type="button" style="flex:none">Suchen</button></div>';
     if (s.status) h += '<div class="m" style="margin-top:8px">' + esc(s.status) + '</div>';
@@ -1072,11 +1335,13 @@ function renderScan() {
 
 function bindScan(sel) {
   const s = scan;
-  const pick = (ev) => { const f = ev.target.files[0]; ev.target.value = ''; if (f) scanFile(f); };
+  const pick = (ev) => { const f = ev.target.files[0]; ev.target.value = ''; if (f) { lastMode = 'photo'; scanFile(f); } };
   if ($('#scCam')) $('#scCam').onchange = pick;
   if ($('#scGal')) $('#scGal').onchange = pick;
   if ($('#scClose')) $('#scClose').onclick = () => $('#dScan').close();
-  if ($('#scNext')) $('#scNext').onclick = () => { scan = freshScan(); renderScan(); $('#scCam').click(); };
+  if ($('#scNext')) $('#scNext').onclick = () => { if (lastMode === 'live') return startLive(); scan = freshScan(); renderScan(); $('#scCam').click(); };
+  if ($('#scLive')) $('#scLive').onclick = startLive;
+  if ($('#scStop')) $('#scStop').onclick = () => { s.cancel = true; s.busy = false; s.status = 'Abgebrochen.'; renderScan(); };
   if ($('#scGo')) $('#scGo').onclick = () => {
     const v = normCode($('#scCode').value);
     if (!v) return;
@@ -1148,6 +1413,8 @@ function bindScan(sel) {
   $('#scYes').onclick = () => add(false);
   $('#scNew').onclick = () => add(true);
 }
+
+$('#dScan').addEventListener('close', () => { stopLive(); if (scan) scan.cancel = true; });
 
 // ---------- Start ----------
 $('#tColl').onclick = () => { view = 'coll'; render(); };
