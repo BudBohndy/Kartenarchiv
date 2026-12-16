@@ -96,6 +96,8 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
   <p class="m">Deine Daten liegen nur in diesem Browser. Mache regelmäßig ein Backup.</p>
   <div class="bar"><button id="xJson">Backup (JSON)</button><button id="xCsv">Export (CSV)</button>
   <label class="btn" style="margin:0">Backup laden<input id="iJson" type="file" accept="application/json" hidden></label></div>
+  <div class="m" id="mStore" style="margin-top:12px">Speicher wird geprüft …</div>
+  <div class="bar"><button id="mShrink">Bilder verkleinern (Speicher sparen)</button></div>
   <div class="bar"><button id="mClose">Schließen</button></div>
 </div></dialog>
 
@@ -120,11 +122,57 @@ const openDb = () =>
 const store = (m) => db.transaction('cards', m).objectStore('cards');
 const wrap = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const getAll = () => wrap(store('readonly').getAll());
-const putCard = (c) => wrap(store('readwrite').put(c));
+// Schreibt erst als erledigt, wenn die Transaktion wirklich abgeschlossen ist (sonst gehen Quota-Fehler unbemerkt verloren)
+const txPut = (name, obj) => new Promise((res, rej) => {
+  const tx = db.transaction(name, 'readwrite');
+  tx.objectStore(name).put(obj);
+  tx.oncomplete = () => res();
+  tx.onabort = tx.onerror = () => rej(tx.error || new Error('Speichern abgebrochen'));
+});
+const mb = (n) => (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' MB';
+async function storageText() {
+  try {
+    const e = await navigator.storage.estimate();
+    return ' (belegt: ' + mb(e.usage || 0) + ' von ' + mb(e.quota || 0) + ')';
+  } catch { return ''; }
+}
+function loadPic(src) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+async function recode(src, max, q) {
+  const im = await loadPic(src);
+  const k = Math.min(1, max / Math.max(im.width, im.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(im.width * k);
+  c.height = Math.round(im.height * k);
+  c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', q);
+}
+const makeThumb = (src) => recode(src, 220, 0.7);
+async function putCard(c) {
+  c.thumb = c.photo ? await makeThumb(c.photo).catch(() => null) : null; // kleine Vorschau für die Liste
+  try {
+    await txPut('cards', c);
+  } catch (err) {
+    const info = await storageText();
+    if ((c.photo || c.photoBack) && confirm('Speichern fehlgeschlagen. Der App-Speicher ist wohl voll' + info + '.\n\nOK = Karte ohne Bilder speichern\nAbbrechen = nicht speichern (danach ⋯ → „Bilder verkleinern“ ausführen)')) {
+      await txPut('cards', { ...c, photo: null, photoBack: null, thumb: null });
+      alert('Ohne Bilder gespeichert. Mit ⋯ → „Bilder verkleinern“ schaffst du Platz und kannst die Bilder später neu hinzufügen.');
+      return;
+    }
+    alert('Nicht gespeichert' + info + '. Erstelle ein Backup über ⋯ und nutze „Bilder verkleinern“.');
+    throw err;
+  }
+}
+async function requestPersist() {
+  try { return navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : false; } catch { return false; }
+}
 const delCard = (id) => wrap(store('readwrite').delete(id));
 const sstore = (m) => db.transaction('sets', m).objectStore('sets');
 const getAllSets = () => wrap(sstore('readonly').getAll());
-const putSet = (s) => wrap(sstore('readwrite').put(s));
+const putSet = async (s) => {
+  try { await txPut('sets', s); } catch (err) { alert('Set nicht gespeichert, der App-Speicher ist wohl voll' + (await storageText()) + '. Erstelle ein Backup über ⋯ und verkleinere die Bilder.'); throw err; }
+};
 const delSet = (k) => wrap(sstore('readwrite').delete(k));
 
 let cards = [];
@@ -140,7 +188,7 @@ const activeUrl = (q) => 'https://www.ebay.de/sch/i.html?_nkw=' + enc(q) + '&_sa
 const money = (v, cur) => (v == null ? '–' : v.toLocaleString('de-DE', { style: 'currency', currency: cur || 'EUR' }));
 const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
-function shrink(file, max = 900, q = 0.8) {
+function shrink(file, max = 800, q = 0.72) {
   return new Promise((res, rej) => {
     const img = new Image();
     const u = URL.createObjectURL(file);
@@ -176,6 +224,43 @@ function stats(items) {
 }
 
 // ---------- Liste ----------
+// ---------- Filter und Sortierung ----------
+const flt = { cat: '', set: '', year: '', cond: '', photo: '', price: '', sort: 'new', open: false };
+const byNum = (a, b) => setKey(a).localeCompare(setKey(b), 'de') || String(a.number || '').localeCompare(String(b.number || ''), 'de', { numeric: true }) || String(a.variant || '').localeCompare(String(b.variant || ''), 'de');
+const val = (c, f) => (c[f] == null ? -1 : c[f] * (c.qty || 1));
+const SORTS = {
+  new: (a, b) => b.createdAt - a.createdAt,
+  old: (a, b) => a.createdAt - b.createdAt,
+  name: (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'de') || byNum(a, b),
+  set: byNum,
+  mkt: (a, b) => val(b, 'marketPrice') - val(a, 'marketPrice'),
+  buy: (a, b) => val(b, 'buyPrice') - val(a, 'buyPrice'),
+};
+function filterBox(base, wish) {
+  const uniq = (f) => [...new Set(base.map(f).filter(Boolean).map(String))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
+  const cats = uniq((c) => c.category), years = uniq((c) => c.year), conds = uniq((c) => c.condition);
+  const setMap = new Map(base.filter((c) => setKey(c)).map((c) => [setKey(c), [c.year, c.set].filter(Boolean).join(' ')]));
+  for (const [k, arr] of [['cat', cats], ['year', years], ['cond', conds]]) if (flt[k] && !arr.includes(flt[k])) flt[k] = '';
+  if (flt.set && !setMap.has(flt.set)) flt.set = '';
+  const opts = (arr, cur, all) => '<option value="">' + all + '</option>' + arr.map((v) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>').join('');
+  const fixed = (list, cur) => list.map(([v, t]) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + t + '</option>').join('');
+  const active = ['cat', 'set', 'year', 'cond', 'photo', 'price'].filter((k) => flt[k] && !(wish && k === 'price')).length + (flt.sort !== 'new' ? 1 : 0);
+  const sets = [...setMap].sort((a, b) => a[1].localeCompare(b[1], 'de')).map(([k, t]) => '<option value="' + esc(k) + '"' + (k === flt.set ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
+  return '<details id="fltBox" style="margin:0 0 12px"' + (flt.open ? ' open' : '') + '><summary class="btn" style="cursor:pointer;list-style:none">🔎 Filter &amp; Sortierung' + (active ? ' <b style="color:var(--acc)">(' + active + ' aktiv)</b>' : '') + '</summary>'
+    + '<div class="row"><div><label>Kategorie</label><select data-f="cat">' + opts(cats, flt.cat, 'Alle') + '</select></div><div><label>Jahr</label><select data-f="year">' + opts(years, flt.year, 'Alle') + '</select></div></div>'
+    + '<label>Set</label><select data-f="set"><option value="">Alle Sets</option>' + sets + '</select>'
+    + '<div class="row"><div><label>Zustand</label><select data-f="cond">' + opts(conds, flt.cond, 'Alle') + '</select></div><div><label>Bilder</label><select data-f="photo">' + fixed([['', 'Alle'], ['with', 'Mit Bild'], ['without', 'Ohne Bild']], flt.photo) + '</select></div></div>'
+    + '<div class="row">' + (wish ? '' : '<div><label>Marktwert</label><select data-f="price">' + fixed([['', 'Alle'], ['with', 'Mit Marktwert'], ['without', 'Ohne Marktwert']], flt.price) + '</select></div>')
+    + '<div><label>Sortierung</label><select data-f="sort">' + fixed([['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['name', 'Name A–Z'], ['set', 'Set und Nummer'], ['mkt', 'Marktwert (hoch → niedrig)'], ['buy', 'Kaufpreis (hoch → niedrig)']], flt.sort) + '</select></div></div>'
+    + '<div class="bar"><button id="fltReset" type="button">Zurücksetzen</button></div></details>';
+}
+function bindFilter() {
+  document.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => { flt[el.dataset.f] = el.value; flt.open = true; render(); }));
+  const box = $('#fltBox');
+  if (box) box.ontoggle = () => { flt.open = box.open; };
+  if ($('#fltReset')) $('#fltReset').onclick = () => { Object.assign(flt, { cat: '', set: '', year: '', cond: '', photo: '', price: '', sort: 'new' }); render(); };
+}
+
 function render() {
   const term = $('#q').value.trim().toLowerCase();
   const wish = view === 'wish';
@@ -183,10 +268,14 @@ function render() {
   $('#tWish').classList.toggle('on', wish);
   $('#tSets').classList.toggle('on', view === 'sets');
   if (view === 'sets') return renderSets(term);
-  const rows = cards
-    .filter((c) => !!c.wish === wish)
+  const base = cards.filter((c) => !!c.wish === wish);
+  const fb = filterBox(base, wish);
+  const rows = base
     .filter((c) => !term || [c.name, c.set, c.year, c.number, c.variant, c.code, c.category, c.condition].join(' ').toLowerCase().includes(term))
-    .sort((a, b) => b.createdAt - a.createdAt);
+    .filter((c) => (!flt.cat || c.category === flt.cat) && (!flt.year || String(c.year) === flt.year) && (!flt.cond || c.condition === flt.cond) && (!flt.set || setKey(c) === flt.set))
+    .filter((c) => !flt.photo || (flt.photo === 'with' ? !!(c.photo || c.photoBack) : !(c.photo || c.photoBack)))
+    .filter((c) => wish || !flt.price || (flt.price === 'with' ? c.marketPrice != null : c.marketPrice == null))
+    .sort(SORTS[flt.sort] || SORTS.new);
   let head = '';
   if (!wish && rows.length) {
     const n = rows.reduce((s, c) => s + (c.qty || 1), 0);
@@ -195,14 +284,15 @@ function render() {
     const mv = priced.reduce((s, c) => s + c.marketPrice * (c.qty || 1), 0);
     const both = rows.filter((c) => c.marketPrice != null && c.buyPrice != null);
     const gain = both.reduce((s, c) => s + (c.marketPrice - c.buyPrice) * (c.qty || 1), 0);
-    head = `<div class="card" style="display:block"><div class="m">${rows.length} Karten · ${n} Stück</div>
+    head = `<div class="card" style="display:block"><div class="m">${rows.length}${rows.length !== base.length ? ' von ' + base.length : ''} Karten · ${n} Stück</div>
       <div>Marktwert: <b>${money(mv)}</b> <span class="m">(${priced.length} von ${rows.length} Karten bepreist)</span></div>
       <div class="m">Einkauf: ${money(v)}</div>
       ${both.length ? `<div style="color:var(--${gain >= 0 ? 'ok' : 'bad'})">${gain >= 0 ? '+' : ''}${money(gain)} gegenüber Kaufpreis <span class="m">(${both.length} Karten mit beiden Preisen)</span></div>` : ''}</div>`;
   }
-  $('#list').innerHTML = rows.length
+  $('#list').innerHTML = fb + (rows.length
     ? head + rows.map(cardHtml).join('')
-    : `<div class="empty">${wish ? 'Noch keine Wünsche.' : 'Noch keine Karten.'}<br>Mit + hinzufügen.</div>`;
+    : base.length ? '<div class="empty">Keine Karten für diese Suche und Filter.</div>' : `<div class="empty">${wish ? 'Noch keine Wünsche.' : 'Noch keine Karten.'}<br>Mit + hinzufügen.</div>`);
+  bindFilter();
   const b = $('#chkAll');
   if (b) b.onclick = checkAll;
   document.querySelectorAll('[data-id]').forEach((el) => (el.onclick = () => showDetail(el.dataset.id)));
@@ -218,7 +308,7 @@ function cardHtml(c) {
     c.marketPrice != null && `<span class="chip">Wert ${money(c.marketPrice)}</span>`,
     lc && `<span class="chip ${hit ? 'hit' : ''}">eBay: ${lc.n} Angebote${lc.min != null ? ' ab ' + money(lc.min, lc.cur) : ''}</span>`,
   ].filter(Boolean).join('');
-  return `<div class="card" data-id="${c.id}">${c.photo ? `<img src="${c.photo}" alt="">` : '<div class="ph"></div>'}
+  return `<div class="card" data-id="${c.id}">${c.photo ? `<img src="${c.thumb || c.photo}" alt="" loading="lazy">` : '<div class="ph"></div>'}
   <div><div class="t">${esc(c.name)}</div><div class="m">${esc([c.year, c.set, c.number && '#' + c.number, c.variant].filter(Boolean).join(' · '))}</div><div>${chips}</div></div></div>`;
 }
 
@@ -504,7 +594,42 @@ const download = (name, text, type) => {
 };
 $('#menu').onclick = () => $('#dMenu').showModal();
 $('#mClose').onclick = () => $('#dMenu').close();
-$('#xJson').onclick = () => download('kartenarchiv-backup.json', JSON.stringify({ v: 2, cards, sets }), 'application/json');
+async function showStorage() {
+  const el = $('#mStore');
+  if (!el) return;
+  let t = 'Speicher: ' + (await storageText()).replace(/^ \(belegt: /, '').replace(/\)$/, '');
+  const pic = cards.filter((c) => c.photo || c.photoBack).length;
+  t += ' · ' + pic + ' Karten mit Bildern';
+  try { t += (await (navigator.storage.persisted && navigator.storage.persisted())) ? ' · dauerhaft geschützt' : ' · nicht dauerhaft geschützt'; } catch {}
+  el.textContent = t;
+}
+$('#menu').addEventListener('click', showStorage);
+$('#mShrink').onclick = async () => {
+  const b = $('#mShrink');
+  const todo = cards.filter((c) => (c.photo && c.photo.length > 80000) || (c.photoBack && c.photoBack.length > 80000));
+  if (!todo.length) return alert('Die Bilder sind schon klein genug.');
+  if (!confirm(todo.length + ' Karten haben große Bilder. Sie werden auf 800 px verkleinert (Qualität bleibt für Karten gut lesbar). Vorher am besten ein Backup erstellen. Fortfahren?')) return;
+  let saved = 0, i = 0;
+  b.disabled = true;
+  try {
+    for (const c of todo) {
+      b.textContent = 'Verkleinere … ' + ++i + ' / ' + todo.length;
+      for (const k of ['photo', 'photoBack']) {
+        if (c[k] && c[k].length > 80000) {
+          const n = await recode(c[k], 800, 0.7).catch(() => null);
+          if (n && n.length < c[k].length) { saved += c[k].length - n.length; c[k] = n; }
+        }
+      }
+      await putCard(c);
+    }
+    alert('Fertig. Gespart: ca. ' + mb(saved * 0.75));
+  } catch (e) { alert('Abgebrochen: ' + (e && e.message ? e.message : e)); }
+  b.disabled = false;
+  b.textContent = 'Bilder verkleinern (Speicher sparen)';
+  await reload();
+  showStorage();
+};
+$('#xJson').onclick = () => download('kartenarchiv-backup.json', JSON.stringify({ v: 2, cards: cards.map(({ thumb, ...c }) => c), sets }), 'application/json');
 $('#xCsv').onclick = () => {
   const cols = ['name', 'set', 'year', 'number', 'variant', 'code', 'category', 'condition', 'qty', 'buyPrice', 'targetPrice', 'marketPrice', 'marketDate', 'wish', 'notes'];
   const cell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
@@ -1440,6 +1565,7 @@ async function reload() { cards = await getAll(); sets = await getAllSets(); ren
 (async () => {
   db = await openDb();
   await reload();
+  requestPersist();
 })();
 
 </script>
