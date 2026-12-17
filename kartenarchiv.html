@@ -76,7 +76,8 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
   <label>Name / Spieler / Motiv</label><input id="fName" required>
   <div class="row"><div><label>Set</label><input id="fSet" placeholder="z. B. Topps Chrome"></div><div><label>Jahr</label><input id="fYear" inputmode="numeric"></div></div>
   <div class="row"><div><label>Kartencode / Nummer (z. B. AA-BB1)</label><input id="fNum"></div>
-  <div><label>Kategorie</label><select id="fCat"><option>Sport</option><option>Film</option><option>Serie</option><option>Sonstige</option></select></div></div>
+  <div><label>Kategorie</label><select id="fCat"><option>Sport</option><option>Fußball</option><option>Wrestling</option><option>Film</option><option>Serie</option><option>Sonstige</option></select></div></div>
+  <label>Hersteller (leer = aus dem Set-Namen erkennen)</label><select id="fMaker"><option value="">–</option><option>Topps</option><option>Leaf</option><option>Panini</option><option>Rittenhouse</option><option>Sonstige</option></select>
   <label>Variante / Parallel (z. B. Gold, Crystal Silver)</label><input id="fVar" list="vars"><datalist id="vars"></datalist>
   <label>Seriennummer / Barcode (z. B. 5/25)</label><input id="fCode">
   <div class="row"><div><label>Zustand / Grading</label><input id="fCond" list="conds" placeholder="Raw, PSA 9 …"><datalist id="conds"><option>Raw</option><option>Near Mint</option><option>PSA 10</option><option>PSA 9</option><option>BGS 9.5</option></datalist></div><div><label>Anzahl</label><input id="fQty" type="number" min="1" value="1"></div></div>
@@ -182,6 +183,11 @@ let editing = null;
 let photoData = null;
 
 // ---------- Hilfen ----------
+const CATS = ['Sport', 'Fußball', 'Wrestling', 'Film', 'Serie', 'Sonstige'];
+const MAKERS = ['Topps', 'Leaf', 'Panini', 'Rittenhouse', 'Sonstige'];
+// Hersteller: gespeicherter Wert, sonst aus dem Set-Namen erkannt (z. B. „Topps Chrome Deadpool“)
+const detectMaker = (txt) => MAKERS.find((m) => m !== 'Sonstige' && new RegExp('\\b' + m + '\\b', 'i').test(txt || '')) || '';
+const makerOf = (c) => c.maker || detectMaker([c.set, c.title, c.name].join(' '));
 const queryOf = (c) => [c.year, c.set, c.name, c.number, c.variant].filter(Boolean).join(' ');
 const soldUrl = (q) => 'https://www.ebay.de/sch/i.html?_nkw=' + enc(q) + '&LH_Sold=1&LH_Complete=1&_sacat=0';
 const activeUrl = (q) => 'https://www.ebay.de/sch/i.html?_nkw=' + enc(q) + '&_sacat=0';
@@ -225,7 +231,7 @@ function stats(items) {
 
 // ---------- Liste ----------
 // ---------- Filter und Sortierung ----------
-const flt = { cat: '', set: '', year: '', cond: '', photo: '', price: '', sort: 'new', open: false };
+const flt = { cat: '', maker: '', set: '', year: '', cond: '', photo: '', price: '', sort: 'new', open: false };
 const byNum = (a, b) => setKey(a).localeCompare(setKey(b), 'de') || String(a.number || '').localeCompare(String(b.number || ''), 'de', { numeric: true }) || String(a.variant || '').localeCompare(String(b.variant || ''), 'de');
 const val = (c, f) => (c[f] == null ? -1 : c[f] * (c.qty || 1));
 const SORTS = {
@@ -238,18 +244,19 @@ const SORTS = {
 };
 function filterBox(base, wish) {
   const uniq = (f) => [...new Set(base.map(f).filter(Boolean).map(String))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
-  const cats = uniq((c) => c.category), years = uniq((c) => c.year), conds = uniq((c) => c.condition);
+  const makers = uniq(makerOf), cats = uniq((c) => c.category), years = uniq((c) => c.year), conds = uniq((c) => c.condition);
   const setMap = new Map(base.filter((c) => setKey(c)).map((c) => [setKey(c), [c.year, c.set].filter(Boolean).join(' ')]));
-  for (const [k, arr] of [['cat', cats], ['year', years], ['cond', conds]]) if (flt[k] && !arr.includes(flt[k])) flt[k] = '';
+  for (const [k, arr] of [['maker', makers], ['cat', cats], ['year', years], ['cond', conds]]) if (flt[k] && !arr.includes(flt[k])) flt[k] = '';
   if (flt.set && !setMap.has(flt.set)) flt.set = '';
   const opts = (arr, cur, all) => '<option value="">' + all + '</option>' + arr.map((v) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>').join('');
   const fixed = (list, cur) => list.map(([v, t]) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + t + '</option>').join('');
-  const active = ['cat', 'set', 'year', 'cond', 'photo', 'price'].filter((k) => flt[k] && !(wish && k === 'price')).length + (flt.sort !== 'new' ? 1 : 0);
+  const active = ['cat', 'maker', 'set', 'year', 'cond', 'photo', 'price'].filter((k) => flt[k] && !(wish && k === 'price')).length + (flt.sort !== 'new' ? 1 : 0);
   const sets = [...setMap].sort((a, b) => a[1].localeCompare(b[1], 'de')).map(([k, t]) => '<option value="' + esc(k) + '"' + (k === flt.set ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
   return '<details id="fltBox" style="margin:0 0 12px"' + (flt.open ? ' open' : '') + '><summary class="btn" style="cursor:pointer;list-style:none">🔎 Filter &amp; Sortierung' + (active ? ' <b style="color:var(--acc)">(' + active + ' aktiv)</b>' : '') + '</summary>'
-    + '<div class="row"><div><label>Kategorie</label><select data-f="cat">' + opts(cats, flt.cat, 'Alle') + '</select></div><div><label>Jahr</label><select data-f="year">' + opts(years, flt.year, 'Alle') + '</select></div></div>'
+    + '<div class="row"><div><label>Hersteller</label><select data-f="maker">' + opts(makers, flt.maker, 'Alle') + '</select></div><div><label>Kategorie</label><select data-f="cat">' + opts(cats, flt.cat, 'Alle') + '</select></div></div>'
+    + '<div class="row"><div><label>Jahr</label><select data-f="year">' + opts(years, flt.year, 'Alle') + '</select></div><div><label>Zustand</label><select data-f="cond">' + opts(conds, flt.cond, 'Alle') + '</select></div></div>'
     + '<label>Set</label><select data-f="set"><option value="">Alle Sets</option>' + sets + '</select>'
-    + '<div class="row"><div><label>Zustand</label><select data-f="cond">' + opts(conds, flt.cond, 'Alle') + '</select></div><div><label>Bilder</label><select data-f="photo">' + fixed([['', 'Alle'], ['with', 'Mit Bild'], ['without', 'Ohne Bild']], flt.photo) + '</select></div></div>'
+    + '<div class="row"><div><label>Bilder</label><select data-f="photo">' + fixed([['', 'Alle'], ['with', 'Mit Bild'], ['without', 'Ohne Bild']], flt.photo) + '</select></div></div>'
     + '<div class="row">' + (wish ? '' : '<div><label>Marktwert</label><select data-f="price">' + fixed([['', 'Alle'], ['with', 'Mit Marktwert'], ['without', 'Ohne Marktwert']], flt.price) + '</select></div>')
     + '<div><label>Sortierung</label><select data-f="sort">' + fixed([['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['name', 'Name A–Z'], ['set', 'Set und Nummer'], ['mkt', 'Marktwert (hoch → niedrig)'], ['buy', 'Kaufpreis (hoch → niedrig)']], flt.sort) + '</select></div></div>'
     + '<div class="bar"><button id="fltReset" type="button">Zurücksetzen</button></div></details>';
@@ -258,7 +265,7 @@ function bindFilter() {
   document.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => { flt[el.dataset.f] = el.value; flt.open = true; render(); }));
   const box = $('#fltBox');
   if (box) box.ontoggle = () => { flt.open = box.open; };
-  if ($('#fltReset')) $('#fltReset').onclick = () => { Object.assign(flt, { cat: '', set: '', year: '', cond: '', photo: '', price: '', sort: 'new' }); render(); };
+  if ($('#fltReset')) $('#fltReset').onclick = () => { Object.assign(flt, { cat: '', maker: '', set: '', year: '', cond: '', photo: '', price: '', sort: 'new' }); render(); };
 }
 
 function render() {
@@ -271,8 +278,8 @@ function render() {
   const base = cards.filter((c) => !!c.wish === wish);
   const fb = filterBox(base, wish);
   const rows = base
-    .filter((c) => !term || [c.name, c.set, c.year, c.number, c.variant, c.code, c.category, c.condition].join(' ').toLowerCase().includes(term))
-    .filter((c) => (!flt.cat || c.category === flt.cat) && (!flt.year || String(c.year) === flt.year) && (!flt.cond || c.condition === flt.cond) && (!flt.set || setKey(c) === flt.set))
+    .filter((c) => !term || [c.name, c.set, c.year, c.number, c.variant, c.code, c.category, makerOf(c), c.condition].join(' ').toLowerCase().includes(term))
+    .filter((c) => (!flt.cat || c.category === flt.cat) && (!flt.maker || makerOf(c) === flt.maker) && (!flt.year || String(c.year) === flt.year) && (!flt.cond || c.condition === flt.cond) && (!flt.set || setKey(c) === flt.set))
     .filter((c) => !flt.photo || (flt.photo === 'with' ? !!(c.photo || c.photoBack) : !(c.photo || c.photoBack)))
     .filter((c) => wish || !flt.price || (flt.price === 'with' ? c.marketPrice != null : c.marketPrice == null))
     .sort(SORTS[flt.sort] || SORTS.new);
@@ -302,6 +309,7 @@ function cardHtml(c) {
   const lc = c.lastCheck;
   const hit = c.wish && lc && c.targetPrice != null && lc.min != null && lc.min <= c.targetPrice;
   const chips = [
+    makerOf(c) && `<span class="chip">${esc(makerOf(c))}</span>`,
     c.category && `<span class="chip">${esc(c.category)}</span>`,
     c.condition && `<span class="chip">${esc(c.condition)}</span>`,
     !c.wish && c.qty > 1 && `<span class="chip">×${c.qty}</span>`,
@@ -337,6 +345,7 @@ function openForm(c, pre) {
   $('#fCode').value = v.code || '';
   $('#fVar').value = v.variant || '';
   $('#fCat').value = v.category || 'Sport';
+  $('#fMaker').value = v.maker || detectMaker(v.set) || '';
   $('#fCond').value = v.condition || '';
   $('#fQty').value = v.qty || 1;
   $('#fBuy').value = v.buyPrice ?? '';
@@ -492,6 +501,7 @@ $('#form').onsubmit = async (e) => {
     year: $('#fYear').value.trim(),
     number: $('#fNum').value.trim(),
     category: $('#fCat').value,
+    maker: $('#fMaker').value || detectMaker($('#fSet').value),
     condition: $('#fCond').value.trim(),
     qty: parseInt($('#fQty').value, 10) || 1,
     buyPrice: num('#fBuy'),
@@ -518,7 +528,7 @@ function showDetail(id) {
   $('#det').innerHTML = `
     ${c.photo || c.photoBack ? `<div class="row" style="align-items:flex-start">${c.photo ? `<img class="big" src="${c.photo}" alt="Vorderseite">` : ''}${c.photoBack ? `<img class="big" src="${c.photoBack}" alt="Rückseite">` : ''}</div>` : ''}
     <h3 style="margin:10px 0 2px">${esc(c.name)}</h3>
-    <div class="m">${esc([c.year, c.set, c.number && '#' + c.number, c.variant, c.category, c.condition].filter(Boolean).join(' · '))}</div>
+    <div class="m">${esc([makerOf(c), c.year, c.set, c.number && '#' + c.number, c.variant, c.category, c.condition].filter(Boolean).join(' · '))}</div>
     ${c.code ? `<div class="m">Code: ${esc(c.code)}</div>` : ''}
     <div class="m">${c.wish ? 'Wunschpreis: ' + money(c.targetPrice) : `Anzahl ${c.qty} · Kaufpreis ${money(c.buyPrice)}`}</div>
     ${c.marketPrice != null ? `<div>Marktpreis: <b>${money(c.marketPrice)}</b> <span class="m">(Stand ${esc(c.marketDate)})</span></div>` : '<div class="m">Noch kein Marktpreis eingetragen (über „Bearbeiten“).</div>'}
@@ -631,9 +641,9 @@ $('#mShrink').onclick = async () => {
 };
 $('#xJson').onclick = () => download('kartenarchiv-backup.json', JSON.stringify({ v: 2, cards: cards.map(({ thumb, ...c }) => c), sets }), 'application/json');
 $('#xCsv').onclick = () => {
-  const cols = ['name', 'set', 'year', 'number', 'variant', 'code', 'category', 'condition', 'qty', 'buyPrice', 'targetPrice', 'marketPrice', 'marketDate', 'wish', 'notes'];
+  const cols = ['name', 'maker', 'set', 'year', 'number', 'variant', 'code', 'category', 'condition', 'qty', 'buyPrice', 'targetPrice', 'marketPrice', 'marketDate', 'wish', 'notes'];
   const cell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  download('kartenarchiv.csv', [cols.join(';'), ...cards.map((c) => cols.map((k) => cell(c[k])).join(';'))].join('\n'), 'text/csv');
+  download('kartenarchiv.csv', [cols.join(';'), ...cards.map((c) => cols.map((k) => cell(k === 'maker' ? makerOf(c) : c[k])).join(';'))].join('\n'), 'text/csv');
 };
 $('#iJson').onchange = async (e) => {
   const f = e.target.files[0];
@@ -1027,7 +1037,7 @@ function showSet(key) {
       if (add.length > 300) return alert('Das sind ' + add.length + ' Karten. Bitte erst mit dem Filter auf höchstens 300 eingrenzen, z. B. auf einen Spieler.');
       if (!confirm(add.length + ' Karten auf die Wunschliste setzen?')) return;
       for (const x of add)
-        await putCard({ id: crypto.randomUUID(), createdAt: Date.now(), wish: true, name: x.name || 'Nr. ' + x.n, set: e.set || '', year: e.year || '', number: x.n, variant: x.variant || '', category: e.cat || 'Sport', qty: 1, condition: '', code: '', notes: [x.group, x.extra].filter(Boolean).join(' · '), photo: null, photoBack: null });
+        await putCard({ id: crypto.randomUUID(), createdAt: Date.now(), wish: true, name: x.name || 'Nr. ' + x.n, set: e.set || '', year: e.year || '', number: x.n, variant: x.variant || '', category: e.cat || 'Sport', maker: detectMaker(e.set || e.title), qty: 1, condition: '', code: '', notes: [x.group, x.extra].filter(Boolean).join(' · '), photo: null, photoBack: null });
       await reload();
       alert('Auf die Wunschliste gesetzt.');
     };
@@ -1458,7 +1468,7 @@ function renderScan() {
       if (items.length > 1) h += '<label>Welche Variante hast du? (Farbe / Foil)</label><select id="scVar"><option value="">– bitte wählen –</option>' + order.map((i) => '<option value="' + i + '"' + (i === pre ? ' selected' : '') + '>' + esc(items[i].variant || 'Standard') + (items[i].copies ? ' · /' + items[i].copies : '') + (s.serial && items[i].copies === s.serial.of ? '  ← passt zu ' + s.serial.txt : '') + '</option>').join('') + '</select>';
       else if (first.variant) h += '<div class="m" style="margin-top:8px">Variante: ' + esc(first.variant) + (first.copies ? ' · /' + first.copies : '') + '</div>';
       h += '<div class="row"><div><label>Seriennummer (optional)</label><input id="scSer" value="' + esc(s.serial ? s.serial.txt : '') + '"></div><div><label>Anzahl</label><input id="scQty" type="number" min="1" value="1"></div></div>';
-      h += '<div class="row"><div><label>Kategorie</label><select id="scCat">' + ['Sport', 'Film', 'Serie', 'Sonstige'].map((c) => '<option' + (c === cat ? ' selected' : '') + '>' + c + '</option>').join('') + '</select></div><div><label>Foto speichern</label><select id="scPhoto"><option value="back">als Rückseite</option><option value="front">als Vorderseite</option><option value="none">nicht speichern</option></select></div></div>';
+      h += '<div class="row"><div><label>Kategorie</label><select id="scCat">' + CATS.map((c) => '<option' + (c === cat ? ' selected' : '') + '>' + c + '</option>').join('') + '</select></div><div><label>Foto speichern</label><select id="scPhoto"><option value="back">als Rückseite</option><option value="front">als Vorderseite</option><option value="none">nicht speichern</option></select></div></div>';
       h += '<div class="m" id="scOwned" style="margin-top:8px"></div>';
       h += '<p style="margin:12px 0 6px"><b>Ist das tatsächlich deine Karte? Soll sie hinzugefügt werden?</b></p><div class="bar" style="margin-top:0"><button class="pri" id="scYes">✓ Ja, hinzufügen</button><button id="scNew" style="display:none">Als zusätzliche Karte</button><button id="scNo">✗ Nein, andere Karte</button></div>';
     } else if (s.photo) {
@@ -1539,7 +1549,7 @@ function bindScan(sel) {
     let note = 'Hinzugefügt';
     if (owned) { card = owned; card.qty = (owned.qty || 1) + qty; note = 'Anzahl erhöht auf ×' + card.qty; }
     else if (wished) { card = wished; card.wish = false; card.qty = qty; note = 'Von der Wunschliste in die Sammlung verschoben'; }
-    else card = { id: crypto.randomUUID(), createdAt: Date.now(), wish: false, name: it.name || 'Nr. ' + it.n, set: e.set || '', year: e.year || '', number: it.n, variant: it.variant || '', category: cat, qty, condition: '', code: '', notes: [it.group, it.extra].filter(Boolean).join(' · '), photo: null, photoBack: null, buyPrice: null, targetPrice: null, marketPrice: null, marketDate: '' };
+    else card = { id: crypto.randomUUID(), createdAt: Date.now(), wish: false, name: it.name || 'Nr. ' + it.n, set: e.set || '', year: e.year || '', number: it.n, variant: it.variant || '', category: cat, maker: detectMaker(e.set || e.title), qty, condition: '', code: '', notes: [it.group, it.extra].filter(Boolean).join(' · '), photo: null, photoBack: null, buyPrice: null, targetPrice: null, marketPrice: null, marketDate: '' };
     for (const k of Object.keys(img)) if (!card[k]) card[k] = img[k];
     if (ser && !card.code) card.code = ser;
     await putCard(card);
