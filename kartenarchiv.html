@@ -823,6 +823,7 @@ async function sheetEntries(file) {
   await loadLib(XLSXJS);
   const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
   const out = [];
+  out.meta = [];
   const txt = (v) => String(v ?? '').trim();
   const isNum = (v) => (typeof v === 'number' ? v > 0 : /^\d+$/.test(txt(v)) && +txt(v) > 0);
   const NUM = /^(card\s*(#|no\.?|number|nr\.?|id)|number|no\.?|#|nr\.?|checklist(\s*(#|no\.?|number))?|code)$/;
@@ -834,6 +835,7 @@ async function sheetEntries(file) {
     let col = null;
     let start = 0;
     let loose = false;
+    let hdrIdx = -1;
     for (let i = 0; i < Math.min(rows.length, 20) && !col; i++) {
       const cs = rows[i].map((c) => txt(c).toLowerCase());
       const n = cs.findIndex((c) => NUM.test(c));
@@ -847,6 +849,7 @@ async function sheetEntries(file) {
         if (rows.slice(i + 1, i + 500).some((r) => isNum(r[c]))) col.par.push({ i: c, name: txt(rows[i][c]) });
       }
       start = i + 1;
+      hdrIdx = i;
     }
     if (!col) {
       // keine Kopfzeile: Spalte suchen, in der überwiegend Codes wie "MA-AP1" stehen
@@ -871,6 +874,15 @@ async function sheetEntries(file) {
         loose = true;
       }
     }
+    {
+      const hdr = hdrIdx >= 0 ? rows[hdrIdx] : start > 0 ? rows[start - 1] : [];
+      const lab = (c) => txt(hdr[c]) || 'Spalte ' + (c + 1);
+      const fields = [['Kartencode / Nr.', col.n], ['Name', col.nm], ['Variante', col.v], ['Foil / Finish', col.foil], ['Auflage', col.cp], ['Zusatz (Team …)', col.x], ['Memorabilia', col.mem], ['Gruppe / Subset', col.sub], ['Set-Spalte', col.set]].filter(([, c]) => c >= 0);
+      const used = new Set([...fields.map(([, c]) => c), ...col.par.map((x) => x.i)]);
+      const unused = [];
+      for (let c = 0; c < hdr.length; c++) if (!used.has(c) && txt(hdr[c])) unused.push(txt(hdr[c]));
+      out.meta.push({ sheet: sn, rows: Math.max(0, rows.length - start), headerless: hdrIdx < 0, map: fields.map(([f, c]) => [f, lab(c)]), par: col.par.map((x) => x.name), unused });
+    }
     const setVals = col.set >= 0 ? new Set(rows.slice(start, start + 300).map((r) => txt(r[col.set]))) : null;
     const useSet = setVals && setVals.size > 1;
     for (let i = start; i < rows.length; i++) {
@@ -889,6 +901,40 @@ async function sheetEntries(file) {
     }
   }
   return out;
+}
+
+// Feldprüfung: welche Felder enthält die Checklist, wie vollständig, und wie wurden die Spalten der Datei zugeordnet
+function fieldReport(list, meta) {
+  const F = [['Name', 'name'], ['Kartencode / Nr.', 'n'], ['Variante / Parallel', 'variant'], ['Auflage (/x)', 'copies'], ['Gruppe / Subset', 'group'], ['Zusatz (Team, Mem …)', 'extra']];
+  const N = (v) => v.toLocaleString('de-DE');
+  let h = '<div class="card" style="display:block;margin-top:10px"><b>Feldprüfung</b> <span class="m">' + N(list.length) + ' Einträge</span>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:8px"><tr class="m" style="text-align:left"><th></th><th>Feld</th><th>gefüllt</th><th>versch.</th><th>Beispiele</th></tr>';
+  for (const [t, k] of F) {
+    const vals = list.map((x) => x[k]).filter((v) => v != null && v !== '');
+    const d = new Set(vals);
+    const pct = Math.round((vals.length * 100) / Math.max(1, list.length));
+    const ic = pct >= 95 ? '✅' : pct === 0 ? '➖' : '🟡';
+    h += '<tr style="border-top:1px solid var(--line)"><td>' + ic + '</td><td>' + t + '</td><td>' + N(vals.length) + ' (' + pct + ' %)</td><td>' + N(d.size) + '</td><td class="m">' + esc([...d].slice(0, 3).join(', ')) + '</td></tr>';
+  }
+  h += '</table>';
+  const notes = [];
+  const dup = list.length - new Set(list.map((x) => [x.n, x.variant || '', x.group || ''].join('|'))).size;
+  if (dup) notes.push(N(dup) + ' Einträge sind doppelt (gleiche Nummer, Variante und Gruppe).');
+  if (list.every((x) => !x.copies)) notes.push('Keine Auflagen (/25, /10 …) erkannt. Seriennummern helfen beim Scannen, die Variante zu wählen.');
+  if (list.every((x) => !x.variant)) notes.push('Keine Varianten erkannt. Jede Nummer zählt dann nur einmal.');
+  const nd = list.filter((x) => !/\d/.test(x.n));
+  if (nd.length) notes.push(N(nd.length) + ' Nummern ohne Ziffer, z. B. ' + [...new Set(nd.map((x) => x.n))].slice(0, 3).join(', ') + '. Bitte kurz prüfen.');
+  if (notes.length) h += '<div class="m" style="margin-top:8px">⚠ ' + notes.map(esc).join('<br>⚠ ') + '</div>';
+  if (meta && meta.length) {
+    h += '<div class="m" style="margin-top:10px"><b>Zuordnung der Spalten in der Datei</b></div>';
+    for (const m of meta) {
+      h += '<div class="m" style="margin-top:6px">' + (meta.length > 1 || m.sheet ? 'Blatt „' + esc(m.sheet) + '“' : '') + ' · ' + N(m.rows) + ' Zeilen' + (m.headerless ? ' · <i>keine Kopfzeile gefunden, Spalten geraten</i>' : '') + '</div>';
+      h += '<div class="m">' + m.map.map(([f, c]) => esc(f) + ' ← „' + esc(c) + '“').join(' · ') + '</div>';
+      if (m.par.length) h += '<div class="m">Parallel-Spalten (' + m.par.length + '): ' + esc(m.par.slice(0, 8).join(', ')) + (m.par.length > 8 ? ' …' : '') + '</div>';
+      if (m.unused.length) h += '<div class="m">Nicht verwendet: ' + esc(m.unused.slice(0, 12).join(', ')) + (m.unused.length > 12 ? ' …' : '') + '</div>';
+    }
+  }
+  return h + '</div>';
 }
 
 async function importFile(file) {
@@ -945,8 +991,9 @@ function showSet(key) {
     <div class="m">${t ? `${e.have} von ${t.toLocaleString('de-DE')} Einträgen · ${(t - e.have).toLocaleString('de-DE')} fehlen` : `${e.count} Karten erfasst`}</div>
     ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}
     ${t ? '' : '<div class="m" style="margin:10px 0">Noch keine Checklist. Lade eine Datei (PDF, Excel oder CSV), z. B. von topps.com. Die Anzahl ergibt sich aus den Einträgen.</div>'}
-    <div class="bar"><label class="btn" style="margin:0">📂 Checklist-Datei laden<input id="sFile" type="file" accept=".pdf,.xls,.xlsx,.xlsm,.ods,.csv,.tsv,.txt,text/*,application/pdf" hidden></label><a class="btn" id="sFind" target="_blank" rel="noopener">Checklist suchen ↗</a>${cl.length ? '<button class="dng" id="sClear">Checklist löschen</button>' : ''}</div>
+    <div class="bar"><label class="btn" style="margin:0">📂 Checklist-Datei laden<input id="sFile" type="file" accept=".pdf,.xls,.xlsx,.xlsm,.ods,.csv,.tsv,.txt,text/*,application/pdf" hidden></label><a class="btn" id="sFind" target="_blank" rel="noopener">Checklist suchen ↗</a>${cl.length ? '<button id="sInspect">🔍 Felder prüfen</button><button class="dng" id="sClear">Checklist löschen</button>' : ''}</div>
     <div class="m" id="sMsg" style="margin:6px 0"></div>
+    <div id="sCheck"></div>
     <div class="bar" id="sApply" style="display:none">${cl.length ? '<button class="pri" id="sAppend">Anhängen</button><button id="sReplace">Ersetzen</button>' : '<button class="pri" id="sReplace">Übernehmen</button>'}<button id="sDiscard">Verwerfen</button></div>
     ${t ? `<div class="row" style="margin-top:14px"><input id="sFilter" type="search" placeholder="Filter: Name, Nummer, Variante"><select id="sMode"><option value="all">Alle</option><option value="missing">Fehlend</option><option value="have">Vorhanden</option></select></div>
     <div class="m" id="sInfo" style="margin:8px 0"></div>
@@ -974,11 +1021,13 @@ function showSet(key) {
     const msg = $('#sMsg');
     pending = null;
     $('#sApply').style.display = 'none';
+    $('#sCheck').innerHTML = '';
     msg.textContent = 'Lese ' + f.name + ' … (große Dateien dauern einen Moment)';
     try {
       const list = await importFile(f);
       if (!list.length) { msg.textContent = 'In ' + f.name + ' wurden keine Karten erkannt. Schick mir die Datei, dann passe ich die Erkennung an.'; return; }
       pending = list;
+      $('#sCheck').innerHTML = fieldReport(list, list.meta);
       const groups = [...new Set(list.map((x) => x.group).filter(Boolean))];
       msg.innerHTML = '<b>' + list.length.toLocaleString('de-DE') + ' Einträge erkannt</b> in ' + esc(f.name) + (groups.length ? ' (' + groups.length + ' Gruppen, z. B. ' + esc(groups.slice(0, 3).join(', ')) + ')' : '') + '. Beispiel: ' + esc(list[0].name + ' · ' + list[0].n) + '. Wenn das passt, bestätige unten.';
       $('#sApply').style.display = 'flex';
@@ -986,7 +1035,8 @@ function showSet(key) {
       msg.textContent = 'Fehler beim Lesen: ' + err.message;
     }
   };
-  $('#sDiscard').onclick = () => { pending = null; $('#sApply').style.display = 'none'; $('#sMsg').textContent = ''; };
+  $('#sDiscard').onclick = () => { pending = null; $('#sApply').style.display = 'none'; $('#sMsg').textContent = ''; $('#sCheck').innerHTML = ''; };
+  if ($('#sInspect')) $('#sInspect').onclick = () => { $('#sCheck').innerHTML = fieldReport(cl, null); $('#sCheck').scrollIntoView({ block: 'nearest' }); };
   if ($('#sAppend')) $('#sAppend').onclick = async () => {
     if (!pending) return;
     const merged = mergeList(cl, pending);
