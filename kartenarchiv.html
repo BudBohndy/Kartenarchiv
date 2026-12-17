@@ -791,16 +791,34 @@ const CODE = /^(?:[A-Z]{1,6}-[A-Z0-9]+|\d{1,4})$/;
 const titleCase = (s) => s.toLowerCase().split(/\s+/).map((w, i) => (i && ['and', 'of', 'the'].includes(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
 
 // Topps-Checklist-PDFs: Überschriften in Großbuchstaben, Zeilen "Nummer  Name  [Zusatz]"
+// Codes in PDF-Tabellen: 12, NW01, K1, TL12, xxx-01, AA-BB1
+const PDF_CODE = /^(?:[A-Za-z]{1,6}-[A-Za-z0-9]+|[A-Za-z]{1,5}\d{1,4}[A-Za-z]?|\d{1,4})$/;
+const CHECKBOX = /^\s*(?:\[\s*[xX✓✔]?\s*\]|[☐☑☒□])\s*/;
 function parsePdfLines(lines) {
   let top = '';
   let header = '';
+  let prevSingle = '';
+  let copies = null;
   const map = new Map();
-  for (const l of lines) {
+  const setHeader = (h) => {
+    header = h;
+    const m = h.match(/\s*[-–,]?\s*(?:numbered|limited)\s+to\s+(\d+)/i);
+    copies = m ? +m[1] : null;
+    if (m) header = h.replace(m[0], '').trim();
+  };
+  for (const raw of lines) {
+    const l = raw.replace(CHECKBOX, ''); // Kästchen „[ ]“ vor der Nummer entfernen
     const cells = l.split('\t').map((c) => c.trim()).filter(Boolean);
     if (!cells.length) continue;
     if (cells.length === 1 && cells[0] === 'SKETCH') break;
-    if (cells.length >= 2 && CODE.test(cells[0])) {
-      const t = titleCase(header);
+    if (cells[0] === '#' && cells.length <= 2) { // Tabellenkopf „# | Card Title“: die Zeile davor ist die Überschrift
+      if (prevSingle) setHeader(prevSingle);
+      prevSingle = '';
+      continue;
+    }
+    if (cells.length >= 2 && PDF_CODE.test(cells[0])) {
+      prevSingle = '';
+      const t = header === header.toUpperCase() ? titleCase(header) : header;
       const group = !header ? '' : header === top ? t : top === 'BASE' ? 'Base: ' + t : top === 'AUTOGRAPH' ? 'Autograph: ' + t : t;
       const k = cells[0] + '|' + group;
       const extra = cells.slice(2).join(' / ');
@@ -808,10 +826,13 @@ function parsePdfLines(lines) {
         const e = map.get(k);
         e.name += ' / ' + cells[1];
         if (extra) e.extra = e.extra ? e.extra + ' / ' + extra : extra;
-      } else map.set(k, { n: cells[0], name: cells[1], variant: '', copies: null, group, extra });
-    } else if (cells.length === 1 && /^[A-Z0-9][A-Z0-9 &'’.\-\/!?°,:+()]+$/.test(cells[0]) && /[A-Z]{3}/.test(cells[0])) {
-      header = cells[0];
-      if (['BASE', 'INSERT', 'INSERTS', 'AUTOGRAPH', 'AUTOGRAPHS'].includes(header)) { top = header.replace(/S$/, ''); header = top; }
+      } else map.set(k, { n: cells[0], name: cells[1], variant: '', copies, group, extra });
+    } else if (cells.length === 1) {
+      prevSingle = cells[0];
+      if (/^[A-Z0-9][A-Z0-9 &'’.\-\/!?°,:+()]+$/.test(cells[0]) && /[A-Z]{3}/.test(cells[0])) {
+        setHeader(cells[0]);
+        if (['BASE', 'INSERT', 'INSERTS', 'AUTOGRAPH', 'AUTOGRAPHS'].includes(header)) { top = header.replace(/S$/, ''); header = top; }
+      }
     }
   }
   return [...map.values()];
