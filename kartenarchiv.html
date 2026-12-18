@@ -82,7 +82,7 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
   <label>Seriennummer / Barcode (z. B. 5/25)</label><input id="fCode">
   <div class="row"><div><label>Zustand / Grading</label><input id="fCond" list="conds" placeholder="Raw, PSA 9 …"><datalist id="conds"><option>Raw</option><option>Near Mint</option><option>PSA 10</option><option>PSA 9</option><option>BGS 9.5</option></datalist></div><div><label>Anzahl</label><input id="fQty" type="number" min="1" value="1"></div></div>
   <div class="row"><div><label>Kaufpreis (€)</label><input id="fBuy" type="number" step="0.01"></div><div><label>Wunschpreis (€)</label><input id="fTarget" type="number" step="0.01"></div></div>
-  <div class="row"><div><label>Marktpreis (€, selbst ermittelt)</label><input id="fMkt" type="number" step="0.01"></div><div><label>Stand</label><input id="fMktDate" type="date"></div></div>
+  <div class="row"><div><label>Marktpreis (€, automatisch aus Verkäufen, wenn eingetragen)</label><input id="fMkt" type="number" step="0.01"></div><div><label>Stand</label><input id="fMktDate" type="date"></div></div>
   <label>Notizen</label><textarea id="fNotes"></textarea>
   <div class="bar"><button class="pri" value="save">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
 </form></dialog>
@@ -517,6 +517,7 @@ $('#form').onsubmit = async (e) => {
     targetPrice: num('#fTarget'),
     marketPrice: num('#fMkt'),
     marketDate: num('#fMkt') == null ? '' : $('#fMktDate').value || new Date().toISOString().slice(0, 10),
+    marketSrc: num('#fMkt') == null ? '' : num('#fMkt') === (editing && editing.marketPrice) ? (editing && editing.marketSrc) || '' : 'manual', // von Hand geändert = nicht mehr aus Verkäufen
     notes: $('#fNotes').value.trim(),
     code: $('#fCode').value.trim(),
     variant: $('#fVar').value.trim(),
@@ -529,6 +530,53 @@ $('#form').onsubmit = async (e) => {
   if ($('#dDet').open) showDetail(c.id);
 };
 
+// ---------- Verkäufe (abgelaufene Auktionen) -> Marktwert ----------
+const itemNo = (u) => ((String(u || '').match(/\/itm\/(?:[^\/?#]*\/)?(\d{9,})/) || String(u || '').match(/[?&]item=(\d{9,})/) || [])[1]) || '';
+const latestSales = (c) => [...(c.sales || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.at - a.at).slice(0, 3);
+// Marktwert = Durchschnitt der letzten drei Verkäufe (nach Datum); ohne Verkäufe bleibt ein selbst eingetragener Wert unberührt
+function applySales(c) {
+  const last = latestSales(c);
+  if (last.length) {
+    c.marketPrice = Math.round((last.reduce((t, x) => t + x.price, 0) / last.length) * 100) / 100;
+    c.marketDate = last[0].date;
+    c.marketSrc = 'sales';
+  } else if (c.marketSrc === 'sales') {
+    c.marketPrice = null;
+    c.marketDate = '';
+    c.marketSrc = '';
+  }
+}
+function salesHtml(c) {
+  const last = new Set(latestSales(c).map((x) => x.id));
+  const all = [...(c.sales || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.at - a.at);
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = all.map((x) => `<div class="off" style="align-items:center"><span>${last.has(x.id) ? '●' : '○'} ${esc(x.date)}${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">eBay${x.item ? ' #' + esc(x.item) : ''} ↗</a>` : ''}</span><span><b>${money(x.price)}</b> <button type="button" data-delsale="${esc(x.id)}" title="Entfernen" style="padding:2px 8px">✕</button></span></div>`).join('');
+  return `<div style="margin-top:12px"><b>Verkäufe (abgelaufene eBay-Auktionen)</b>
+    <div class="m">${all.length ? '● = zählt für den Marktwert (Ø der letzten ' + last.size + ' Verkäufe)' : 'Trage hier Verkaufspreise ein. Der Marktwert wird dann aus den letzten drei Verkäufen berechnet.'}</div>
+    ${rows}
+    <input id="sUrl" placeholder="Link zur abgelaufenen Auktion (optional)" inputmode="url">
+    <div class="row"><div><label>Verkaufspreis (€)</label><input id="sPrice" type="number" step="0.01" min="0"></div><div><label>Verkauft am</label><input id="sDate" type="date" value="${today}"></div></div>
+    <div class="bar"><button id="sAdd" type="button">+ Verkauf hinzufügen</button></div></div>`;
+}
+function bindSales(c) {
+  const save = async () => { applySales(c); await putCard(c); await reload(false); showDetail(c.id); };
+  $('#sAdd').onclick = async () => {
+    const price = parseFloat(String($('#sPrice').value).replace(',', '.'));
+    const url = $('#sUrl').value.trim();
+    if (!(price > 0)) return alert('Bitte den Verkaufspreis eintragen.');
+    if (url && !/^https?:\/\//i.test(url)) return alert('Der Link muss mit https:// beginnen.');
+    const item = itemNo(url);
+    if (item && (c.sales || []).some((x) => x.item === item)) return alert('Diese Auktion ist schon eingetragen.');
+    (c.sales = c.sales || []).push({ id: crypto.randomUUID(), url, item, price, date: $('#sDate').value || new Date().toISOString().slice(0, 10), at: Date.now() });
+    await save();
+  };
+  document.querySelectorAll('[data-delsale]').forEach((b) => (b.onclick = async () => {
+    if (!confirm('Diesen Verkauf entfernen?')) return;
+    c.sales = (c.sales || []).filter((x) => x.id !== b.dataset.delsale);
+    await save();
+  }));
+}
+
 // ---------- Detail + eBay ----------
 function showDetail(id) {
   const c = cards.find((x) => x.id === id);
@@ -540,7 +588,8 @@ function showDetail(id) {
     <div class="m">${esc([makerOf(c), c.year, c.set, c.number && '#' + c.number, c.variant, c.category, c.condition].filter(Boolean).join(' · '))}</div>
     ${c.code ? `<div class="m">Code: ${esc(c.code)}</div>` : ''}
     <div class="m">${c.wish ? 'Wunschpreis: ' + money(c.targetPrice) : `Anzahl ${c.qty} · Kaufpreis ${money(c.buyPrice)}`}</div>
-    ${c.marketPrice != null ? `<div>Marktpreis: <b>${money(c.marketPrice)}</b> <span class="m">(Stand ${esc(c.marketDate)})</span></div>` : '<div class="m">Noch kein Marktpreis eingetragen (über „Bearbeiten“).</div>'}
+    ${c.marketPrice != null ? `<div>Marktpreis: <b>${money(c.marketPrice)}</b> <span class="m">(${c.marketSrc === 'sales' ? 'Ø der letzten ' + latestSales(c).length + ' Verkäufe, ' : ''}Stand ${esc(c.marketDate)})</span></div>` : '<div class="m">Noch kein Marktpreis (Verkäufe unten eintragen oder über „Bearbeiten“).</div>'}
+    ${salesHtml(c)}
     ${c.notes ? `<p>${esc(c.notes)}</p>` : ''}
     <label>eBay-Suchbegriff</label><input id="dq" value="${esc(q)}">
     <div class="bar">
@@ -555,6 +604,7 @@ function showDetail(id) {
       <button id="dDel" class="dng">Löschen</button>
       <button id="dClose">Schließen</button>
     </div>`;
+  bindSales(c);
   const setSold = () => { $('#dSold').href = soldUrl($('#dq').value); $('#dAct').href = activeUrl($('#dq').value); };
   setSold();
   $('#dq').oninput = setSold;
