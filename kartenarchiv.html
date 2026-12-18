@@ -234,14 +234,23 @@ function stats(items) {
 const flt = { cat: '', maker: '', set: '', year: '', cond: '', photo: '', price: '', sort: 'new', open: false };
 const byNum = (a, b) => setKey(a).localeCompare(setKey(b), 'de') || String(a.number || '').localeCompare(String(b.number || ''), 'de', { numeric: true }) || String(a.variant || '').localeCompare(String(b.variant || ''), 'de');
 const val = (c, f) => (c[f] == null ? -1 : c[f] * (c.qty || 1));
+const yr = (c) => Number(c.year) || 0;
+const nullsLast = (f, dir) => (a, b) => { const x = f(a), y = f(b); return x == null || x < 0 ? (y == null || y < 0 ? 0 : 1) : y == null || y < 0 ? -1 : dir * (x - y) || byNum(a, b); };
 const SORTS = {
   new: (a, b) => b.createdAt - a.createdAt,
   old: (a, b) => a.createdAt - b.createdAt,
   name: (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'de') || byNum(a, b),
+  namez: (a, b) => String(b.name || '').localeCompare(String(a.name || ''), 'de') || byNum(a, b),
+  yeard: nullsLast((c) => yr(c) || null, -1),
+  yeara: nullsLast((c) => yr(c) || null, 1),
+  maker: (a, b) => (makerOf(a) ? 0 : 1) - (makerOf(b) ? 0 : 1) || makerOf(a).localeCompare(makerOf(b), 'de') || byNum(a, b),
   set: byNum,
-  mkt: (a, b) => val(b, 'marketPrice') - val(a, 'marketPrice'),
-  buy: (a, b) => val(b, 'buyPrice') - val(a, 'buyPrice'),
+  mkt: nullsLast((c) => val(c, 'marketPrice'), -1),
+  mktlow: nullsLast((c) => val(c, 'marketPrice'), 1),
+  buy: nullsLast((c) => val(c, 'buyPrice'), -1),
+  buylow: nullsLast((c) => val(c, 'buyPrice'), 1),
 };
+const SORT_LABELS = [['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['name', 'Name A–Z'], ['namez', 'Name Z–A'], ['yeard', 'Jahr (neu → alt)'], ['yeara', 'Jahr (alt → neu)'], ['maker', 'Hersteller A–Z'], ['set', 'Set A–Z (mit Nummer)'], ['mkt', 'Marktwert (hoch → niedrig)'], ['mktlow', 'Marktwert (niedrig → hoch)'], ['buy', 'Kaufpreis (hoch → niedrig)'], ['buylow', 'Kaufpreis (niedrig → hoch)']];
 function filterBox(base, wish) {
   const uniq = (f) => [...new Set(base.map(f).filter(Boolean).map(String))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
   const makers = uniq(makerOf), cats = uniq((c) => c.category), years = uniq((c) => c.year), conds = uniq((c) => c.condition);
@@ -250,19 +259,19 @@ function filterBox(base, wish) {
   if (flt.set && !setMap.has(flt.set)) flt.set = '';
   const opts = (arr, cur, all) => '<option value="">' + all + '</option>' + arr.map((v) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>').join('');
   const fixed = (list, cur) => list.map(([v, t]) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + t + '</option>').join('');
-  const active = ['cat', 'maker', 'set', 'year', 'cond', 'photo', 'price'].filter((k) => flt[k] && !(wish && k === 'price')).length + (flt.sort !== 'new' ? 1 : 0);
+  const active = ['cat', 'maker', 'set', 'year', 'cond', 'photo', 'price'].filter((k) => flt[k] && !(wish && k === 'price')).length;
   const sets = [...setMap].sort((a, b) => a[1].localeCompare(b[1], 'de')).map(([k, t]) => '<option value="' + esc(k) + '"' + (k === flt.set ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
-  return '<details id="fltBox" style="margin:0 0 12px"' + (flt.open ? ' open' : '') + '><summary class="btn" style="cursor:pointer;list-style:none">🔎 Filter &amp; Sortierung' + (active ? ' <b style="color:var(--acc)">(' + active + ' aktiv)</b>' : '') + '</summary>'
+  const sortRow = '<div style="display:flex;align-items:center;gap:8px;margin:0 0 8px"><span class="m">Sortieren:</span><select data-f="sort" style="flex:1">' + fixed(SORT_LABELS, flt.sort) + '</select></div>';
+  return sortRow + '<details id="fltBox" style="margin:0 0 12px"' + (flt.open ? ' open' : '') + '><summary class="btn" style="cursor:pointer;list-style:none">🔎 Filter &amp; Sortierung' + (active ? ' <b style="color:var(--acc)">(' + active + ' aktiv)</b>' : '') + '</summary>'
     + '<div class="row"><div><label>Hersteller</label><select data-f="maker">' + opts(makers, flt.maker, 'Alle') + '</select></div><div><label>Kategorie</label><select data-f="cat">' + opts(cats, flt.cat, 'Alle') + '</select></div></div>'
     + '<div class="row"><div><label>Jahr</label><select data-f="year">' + opts(years, flt.year, 'Alle') + '</select></div><div><label>Zustand</label><select data-f="cond">' + opts(conds, flt.cond, 'Alle') + '</select></div></div>'
     + '<label>Set</label><select data-f="set"><option value="">Alle Sets</option>' + sets + '</select>'
     + '<div class="row"><div><label>Bilder</label><select data-f="photo">' + fixed([['', 'Alle'], ['with', 'Mit Bild'], ['without', 'Ohne Bild']], flt.photo) + '</select></div></div>'
-    + '<div class="row">' + (wish ? '' : '<div><label>Marktwert</label><select data-f="price">' + fixed([['', 'Alle'], ['with', 'Mit Marktwert'], ['without', 'Ohne Marktwert']], flt.price) + '</select></div>')
-    + '<div><label>Sortierung</label><select data-f="sort">' + fixed([['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['name', 'Name A–Z'], ['set', 'Set und Nummer'], ['mkt', 'Marktwert (hoch → niedrig)'], ['buy', 'Kaufpreis (hoch → niedrig)']], flt.sort) + '</select></div></div>'
+    + (wish ? '' : '<label>Marktwert</label><select data-f="price">' + fixed([['', 'Alle'], ['with', 'Mit Marktwert'], ['without', 'Ohne Marktwert']], flt.price) + '</select>')
     + '<div class="bar"><button id="fltReset" type="button">Zurücksetzen</button></div></details>';
 }
 function bindFilter() {
-  document.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => { flt[el.dataset.f] = el.value; flt.open = true; render(); }));
+  document.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => { flt[el.dataset.f] = el.value; if (el.dataset.f !== 'sort') flt.open = true; render(); }));
   const box = $('#fltBox');
   if (box) box.ontoggle = () => { flt.open = box.open; };
   if ($('#fltReset')) $('#fltReset').onclick = () => { Object.assign(flt, { cat: '', maker: '', set: '', year: '', cond: '', photo: '', price: '', sort: 'new' }); render(); };
@@ -1020,7 +1029,30 @@ function showSet(key) {
     <div class="m" id="sInfo" style="margin:8px 0"></div>
     <div id="sGrid"></div>
     <div class="bar"><button id="sMiss">Fehlende (gefiltert) kopieren</button><button id="sWish">Fehlende (gefiltert) → Wunschliste</button></div>` : ''}
-    <div class="bar"><button class="dng" id="sDelSet">Set löschen</button><button id="sClose">Schließen</button></div>`;
+    <div class="bar"><button id="sRename">✏️ Umbenennen</button><button class="dng" id="sDelSet">Set löschen</button><button id="sClose">Schließen</button></div>`;
+  $('#sRename').onclick = async () => {
+    const name = prompt('Neuer Name des Sets (ohne Jahr):', e.set || '');
+    if (name == null || !name.trim()) return;
+    const yin = prompt('Jahr (leer lassen = ohne Jahr):', e.year || '');
+    if (yin == null) return;
+    const nc = { set: name.trim(), year: /^\d+$/.test(yin.trim()) && typeof e.year === 'number' ? +yin.trim() : yin.trim() };
+    const nk = setKey(nc);
+    if (!nk) return;
+    if (nk === e.key && nc.set === (e.set || '') && String(nc.year) === String(e.year || '')) return;
+    const mine = cards.filter((c) => setKey(c) === e.key);
+    const target = nk !== e.key ? sets.find((s) => s.key === nk) : null;
+    const clash = nk !== e.key && (target || setModel().some((x) => x.key === nk && x.count));
+    if (clash && !confirm('Ein Set „' + setTitle(nc) + '“ gibt es schon. Beide zusammenführen? Ist dort schon eine Checklist geladen, bleibt sie erhalten.')) return;
+    try {
+      const keepList = target && target.checklist && target.checklist.length ? target.checklist : cl;
+      for (const c of mine) await putCard({ ...c, set: nc.set, year: nc.year });
+      if (nk !== e.key && sets.find((s) => s.key === e.key)) await delSet(e.key);
+      if (cl.length || target || sets.find((s) => s.key === e.key)) await putSet({ key: nk, title: setTitle(nc), set: nc.set, year: nc.year, total: null, checklist: keepList });
+    } catch (err) { return alert('Umbenennen fehlgeschlagen: ' + (err && err.message ? err.message : err)); }
+    sets = await getAllSets();
+    await reload();
+    showSet(nk);
+  };
   $('#sDelSet').onclick = async () => {
     const mine = cards.filter((c) => setKey(c) === e.key);
     if (!confirm('Set „' + e.title + '“ und seine Checklist löschen?')) return;
