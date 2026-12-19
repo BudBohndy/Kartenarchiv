@@ -9,44 +9,61 @@
 :root{--bg:#14161a;--panel:#1e2127;--line:#2c3038;--tx:#eceef2;--mut:#9aa1ad;--acc:#f2b632;--ok:#4cc38a;--bad:#ef6a6a}
 @media (prefers-color-scheme:light){:root{--bg:#f4f5f7;--panel:#fff;--line:#dfe2e7;--tx:#1b1e24;--mut:#667080;--acc:#c98a00;--ok:#1a8f5c;--bad:#c94242}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding-bottom:90px}
-header{position:sticky;top:0;background:var(--bg);padding:12px 14px 8px;border-bottom:1px solid var(--line);z-index:5}
-h1{font-size:19px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
+html{-webkit-text-size-adjust:100%;overscroll-behavior-y:none;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+button,a,label,input,select,summary{touch-action:manipulation}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding-bottom:120px;overflow-x:hidden}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+header{position:sticky;top:0;background:var(--bg);padding:max(8px,env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid var(--line);z-index:5}
+.top{display:flex;gap:8px}.top input{flex:1;min-width:0}.top button{flex:none;width:48px;font-size:20px;padding:0}
 input,select,textarea,button{font:inherit;color:var(--tx)}
-input,select,textarea{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;margin:0}
+input,select,textarea{width:100%;min-height:46px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;margin:0}
 textarea{min-height:64px}
-button{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;cursor:pointer}
+button,.btn{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-height:46px;cursor:pointer}
+label.btn,a.btn{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:16px;color:var(--tx);text-decoration:none}
 button.pri{background:var(--acc);color:#14161a;border-color:var(--acc);font-weight:600}
 button.dng{color:var(--bad)}
 .tabs{display:flex;gap:6px;margin-top:8px}
-.tabs button{flex:1;padding:8px}
+.tabs button{flex:1;padding:8px;min-height:44px}
 .tabs button.on{border-color:var(--acc);color:var(--acc)}
-main{padding:12px 14px}
+main{padding:10px 12px}
 .card{display:flex;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
+.card:active{border-color:var(--acc)}
 .card img,.ph{width:58px;height:80px;object-fit:cover;border-radius:6px;background:var(--line);flex:none}
 .card .t{font-weight:600}
 .m{color:var(--mut);font-size:14px}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:2px 9px;font-size:13px;margin:2px 4px 2px 0;color:var(--mut)}
 .chip.hit{border-color:var(--ok);color:var(--ok)}
-.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:58px;height:58px;border-radius:50%;font-size:30px;padding:0;box-shadow:0 4px 14px #0006}
-dialog{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:14px;width:min(560px,96vw);max-height:92vh;padding:14px}
+.fab{position:fixed;right:14px;bottom:calc(16px + env(safe-area-inset-bottom));width:60px;height:60px;border-radius:50%;font-size:30px;padding:0;box-shadow:0 4px 14px #0006}
+dialog{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;max-width:560px;max-height:94vh;max-height:94dvh;margin:auto auto 0;padding:14px 14px 0;overflow-y:auto;overscroll-behavior:contain}
+dialog::after{content:'';display:block;height:calc(14px + env(safe-area-inset-bottom))}
+@media (min-width:640px){dialog{margin:auto;border-radius:14px}}
+.bar.stick{position:sticky;bottom:0;z-index:3;background:var(--bg);margin:12px -14px 0;padding:10px 14px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.bar.stick>*{flex:1 1 auto;justify-content:center}
+.frow{display:flex;gap:8px;margin:0 0 10px}.frow select{flex:1;min-width:0}.frow button{flex:none}.frow button.on{border-color:var(--acc);color:var(--acc)}
+.fpanel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:2px 12px 12px;margin:0 0 10px}
+.fpanel input,.fpanel select{background:var(--bg)}
+.sum{padding:8px 12px;margin-bottom:10px}
+.sale-x{min-width:44px;min-height:44px;padding:0}
 dialog::backdrop{background:#000a}
 label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 .row{display:flex;gap:8px}.row>*{flex:1}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.big{width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:var(--panel)}
+.big{width:100%;max-height:34vh;max-height:34dvh;object-fit:contain;border-radius:8px;background:var(--panel)}
+#fPrev,#fPrevB{max-height:22vh;max-height:22dvh}
+#lvWrap{max-width:calc(56dvh * var(--ar,.75));margin:0 auto}
 .off{display:flex;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
 .off a{color:var(--tx);text-decoration:none;flex:1}
 .empty{text-align:center;color:var(--mut);padding:40px 10px}
 a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;color:var(--tx);text-decoration:none}
 .prog{height:6px;background:var(--line);border-radius:3px;margin-top:6px}.prog>i{display:block;height:100%;background:var(--ok);border-radius:3px}
-.grid{display:flex;flex-wrap:wrap;gap:6px}.num{min-width:44px;text-align:center;padding:6px 8px;border-radius:8px;border:1px solid var(--line);color:var(--mut);font-size:14px;cursor:pointer}.num.has{border-color:var(--ok);color:var(--ok);font-weight:600}
+.grid{display:flex;flex-wrap:wrap;gap:6px}.num{min-width:48px;text-align:center;padding:10px 8px;border-radius:8px;border:1px solid var(--line);color:var(--mut);font-size:14px;cursor:pointer}.num.has{border-color:var(--ok);color:var(--ok);font-weight:600}
 </style>
 </head>
 <body>
 <header>
-  <h1><span>Kartenarchiv</span><button id="menu" aria-label="Menü">⋯</button></h1>
-  <input id="q" type="search" placeholder="Suchen (Name, Set, Jahr, Nr.)">
+  <h1 class="sr">Kartenarchiv</h1>
+  <div class="top"><input id="q" type="search" placeholder="Kartenarchiv durchsuchen" enterkeyhint="search"><button id="menu" aria-label="Menü">⋯</button></div>
   <div class="tabs"><button id="tColl" class="on">Sammlung</button><button id="tWish">Wunschliste</button><button id="tSets">Sets</button></div>
 </header>
 <main id="list"></main>
@@ -84,7 +101,7 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
   <div class="row"><div><label>Kaufpreis (€)</label><input id="fBuy" type="number" step="0.01"></div><div><label>Wunschpreis (€)</label><input id="fTarget" type="number" step="0.01"></div></div>
   <div class="row"><div><label>Marktpreis (€, automatisch aus Verkäufen, wenn eingetragen)</label><input id="fMkt" type="number" step="0.01"></div><div><label>Stand</label><input id="fMktDate" type="date"></div></div>
   <label>Notizen</label><textarea id="fNotes"></textarea>
-  <div class="bar"><button class="pri" value="save">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
+  <div class="bar stick"><button class="pri" value="save">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
 </form></dialog>
 
 <dialog id="dDet"><div id="det"></div></dialog>
@@ -99,7 +116,7 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
   <label class="btn" style="margin:0">Backup laden<input id="iJson" type="file" accept="application/json" hidden></label></div>
   <div class="m" id="mStore" style="margin-top:12px">Speicher wird geprüft …</div>
   <div class="bar"><button id="mShrink">Bilder verkleinern (Speicher sparen)</button></div>
-  <div class="bar"><button id="mClose">Schließen</button></div>
+  <div class="bar stick"><button id="mClose">Schließen</button></div>
 </div></dialog>
 
 <script>
@@ -261,19 +278,16 @@ function filterBox(base, wish) {
   const fixed = (list, cur) => list.map(([v, t]) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + t + '</option>').join('');
   const active = ['cat', 'maker', 'set', 'year', 'cond', 'photo', 'price'].filter((k) => flt[k] && !(wish && k === 'price')).length;
   const sets = [...setMap].sort((a, b) => a[1].localeCompare(b[1], 'de')).map(([k, t]) => '<option value="' + esc(k) + '"' + (k === flt.set ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
-  const sortRow = '<div style="display:flex;align-items:center;gap:8px;margin:0 0 8px"><span class="m">Sortieren:</span><select data-f="sort" style="flex:1">' + fixed(SORT_LABELS, flt.sort) + '</select></div>';
-  return sortRow + '<details id="fltBox" style="margin:0 0 12px"' + (flt.open ? ' open' : '') + '><summary class="btn" style="cursor:pointer;list-style:none">🔎 Filter &amp; Sortierung' + (active ? ' <b style="color:var(--acc)">(' + active + ' aktiv)</b>' : '') + '</summary>'
-    + '<div class="row"><div><label>Hersteller</label><select data-f="maker">' + opts(makers, flt.maker, 'Alle') + '</select></div><div><label>Kategorie</label><select data-f="cat">' + opts(cats, flt.cat, 'Alle') + '</select></div></div>'
+  const bar = '<div class="frow"><select data-f="sort" aria-label="Sortieren">' + fixed(SORT_LABELS, flt.sort) + '</select><button type="button" id="fltToggle" class="' + (flt.open || active ? 'on' : '') + '">🔎 Filter' + (active ? ' (' + active + ')' : '') + '</button></div>';
+  return bar + '<div id="fltBox" class="fpanel"' + (flt.open ? '' : ' hidden') + '>' + '<div class="row"><div><label>Hersteller</label><select data-f="maker">' + opts(makers, flt.maker, 'Alle') + '</select></div><div><label>Kategorie</label><select data-f="cat">' + opts(cats, flt.cat, 'Alle') + '</select></div></div>'
     + '<div class="row"><div><label>Jahr</label><select data-f="year">' + opts(years, flt.year, 'Alle') + '</select></div><div><label>Zustand</label><select data-f="cond">' + opts(conds, flt.cond, 'Alle') + '</select></div></div>'
     + '<label>Set</label><select data-f="set"><option value="">Alle Sets</option>' + sets + '</select>'
-    + '<div class="row"><div><label>Bilder</label><select data-f="photo">' + fixed([['', 'Alle'], ['with', 'Mit Bild'], ['without', 'Ohne Bild']], flt.photo) + '</select></div></div>'
-    + (wish ? '' : '<label>Marktwert</label><select data-f="price">' + fixed([['', 'Alle'], ['with', 'Mit Marktwert'], ['without', 'Ohne Marktwert']], flt.price) + '</select>')
-    + '<div class="bar"><button id="fltReset" type="button">Zurücksetzen</button></div></details>';
+    + '<div class="row"><div><label>Bilder</label><select data-f="photo">' + fixed([['', 'Alle'], ['with', 'Mit Bild'], ['without', 'Ohne Bild']], flt.photo) + '</select></div>' + (wish ? '' : '<div><label>Marktwert</label><select data-f="price">' + fixed([['', 'Alle'], ['with', 'Mit'], ['without', 'Ohne']], flt.price) + '</select></div>') + '</div>'
+    + '<div class="bar"><button id="fltReset" type="button">Alle Filter zurücksetzen</button></div></div>';
 }
 function bindFilter() {
-  document.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => { flt[el.dataset.f] = el.value; if (el.dataset.f !== 'sort') flt.open = true; render(); }));
-  const box = $('#fltBox');
-  if (box) box.ontoggle = () => { flt.open = box.open; };
+  document.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => { flt[el.dataset.f] = el.value; render(); }));
+  if ($('#fltToggle')) $('#fltToggle').onclick = () => { flt.open = !flt.open; $('#fltBox').hidden = !flt.open; };
   if ($('#fltReset')) $('#fltReset').onclick = () => { Object.assign(flt, { cat: '', maker: '', set: '', year: '', cond: '', photo: '', price: '', sort: 'new' }); render(); };
 }
 
@@ -300,10 +314,8 @@ function render() {
     const mv = priced.reduce((s, c) => s + c.marketPrice * (c.qty || 1), 0);
     const both = rows.filter((c) => c.marketPrice != null && c.buyPrice != null);
     const gain = both.reduce((s, c) => s + (c.marketPrice - c.buyPrice) * (c.qty || 1), 0);
-    head = `<div class="card" style="display:block"><div class="m">${rows.length}${rows.length !== base.length ? ' von ' + base.length : ''} Karten · ${n} Stück</div>
-      <div>Marktwert: <b>${money(mv)}</b> <span class="m">(${priced.length} von ${rows.length} Karten bepreist)</span></div>
-      <div class="m">Einkauf: ${money(v)}</div>
-      ${both.length ? `<div style="color:var(--${gain >= 0 ? 'ok' : 'bad'})">${gain >= 0 ? '+' : ''}${money(gain)} gegenüber Kaufpreis <span class="m">(${both.length} Karten mit beiden Preisen)</span></div>` : ''}</div>`;
+    head = `<div class="card sum" style="display:block"><div><b>${money(mv)}</b> <span class="m">Marktwert · ${rows.length}${rows.length !== base.length ? ' von ' + base.length : ''} Karten${n !== rows.length ? ' (' + n + ' Stück)' : ''}${priced.length !== rows.length ? ' · ' + priced.length + ' bepreist' : ''}</span></div>
+      <div class="m">Einkauf ${money(v)}${both.length ? ` · <span style="color:var(--${gain >= 0 ? 'ok' : 'bad'})">${gain >= 0 ? '+' : ''}${money(gain)} zum Kaufpreis</span>` : ''}</div></div>`;
   }
   $('#list').innerHTML = fb + (rows.length
     ? head + rows.map(cardHtml).join('')
@@ -550,7 +562,7 @@ function salesHtml(c) {
   const last = new Set(latestSales(c).map((x) => x.id));
   const all = [...(c.sales || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.at - a.at);
   const today = new Date().toISOString().slice(0, 10);
-  const rows = all.map((x) => `<div class="off" style="align-items:center"><span>${last.has(x.id) ? '●' : '○'} ${esc(x.date)}${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">eBay${x.item ? ' #' + esc(x.item) : ''} ↗</a>` : ''}</span><span><b>${money(x.price)}</b> <button type="button" data-delsale="${esc(x.id)}" title="Entfernen" style="padding:2px 8px">✕</button></span></div>`).join('');
+  const rows = all.map((x) => `<div class="off" style="align-items:center"><span>${last.has(x.id) ? '●' : '○'} ${esc(x.date)}${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">eBay${x.item ? ' #' + esc(x.item) : ''} ↗</a>` : ''}</span><span><b>${money(x.price)}</b> <button type="button" data-delsale="${esc(x.id)}" title="Entfernen" class="sale-x">✕</button></span></div>`).join('');
   return `<div style="margin-top:12px"><b>Verkäufe (abgelaufene eBay-Auktionen)</b>
     <div class="m">${all.length ? '● = zählt für den Marktwert (Ø der letzten ' + last.size + ' Verkäufe)' : 'Trage hier Verkaufspreise ein. Der Marktwert wird dann aus den letzten drei Verkäufen berechnet.'}</div>
     ${rows}
@@ -598,7 +610,7 @@ function showDetail(id) {
       <a class="btn" id="dCl" href="https://www.cardladder.com/" target="_blank" rel="noopener">Card Ladder ↗</a>
     </div>
     <div id="dRes" class="m" style="margin-top:8px">${c.lastCheck ? `Zuletzt ${new Date(c.lastCheck.at).toLocaleString('de-DE')}: ${c.lastCheck.n} Angebote${c.lastCheck.min != null ? ', ab ' + money(c.lastCheck.min, c.lastCheck.cur) : ''}` : ''}</div>
-    <div class="bar">
+    <div class="bar stick">
       <button id="dEdit">Bearbeiten</button>
       <button id="dMove">${c.wish ? 'In Sammlung verschieben' : 'Auf Wunschliste'}</button>
       <button id="dDel" class="dng">Löschen</button>
@@ -1083,7 +1095,7 @@ function showSet(key) {
     <div class="m" id="sInfo" style="margin:8px 0"></div>
     <div id="sGrid"></div>
     <div class="bar"><button id="sMiss">Fehlende (gefiltert) kopieren</button><button id="sWish">Fehlende (gefiltert) → Wunschliste</button></div>` : ''}
-    <div class="bar"><button id="sRename">✏️ Umbenennen</button><button class="dng" id="sDelSet">Set löschen</button><button id="sClose">Schließen</button></div>`;
+    <div class="bar stick"><button id="sRename">✏️ Umbenennen</button><button class="dng" id="sDelSet">Set löschen</button><button id="sClose">Schließen</button></div>`;
   $('#sCover').onchange = async (ev) => {
     const f = ev.target.files[0];
     ev.target.value = '';
@@ -1495,6 +1507,8 @@ async function startLive() {
   if (!my.idx.size) { my.live = false; my.status = 'Noch keine Checklists geladen. Lade im Tab „Sets“ eine Checklist-Datei, dann kann ich Codes abgleichen.'; return renderScan(); }
   renderScan();
   const L = (live = { my, stop: false, tick: 0, v: $('#lvVideo'), stream: null, worker: null });
+  $('#lvStop').onclick = () => { stopLive(); scan = freshScan(); renderScan(); }; // sofort bedienbar, auch während die Kamera startet
+  $('#lvShot').onclick = () => liveShot(L);
   const fail = (msg) => { if (live !== L) return; stopLive(); my.live = false; my.status = msg; renderScan(); };
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Kamera-Zugriff ist nur über HTTPS möglich.');
@@ -1507,9 +1521,10 @@ async function startLive() {
   const v = L.v;
   v.srcObject = L.stream;
   const place = () => {
-    if (!v.videoWidth) return;
+    if (live !== L || !v.videoWidth || !$('#lvWrap')) return;
     const g = guideRect(v.videoWidth, v.videoHeight);
     $('#lvWrap').style.aspectRatio = v.videoWidth + ' / ' + v.videoHeight;
+    $('#lvWrap').style.setProperty('--ar', v.videoWidth / v.videoHeight);
     const s = $('#lvGuide').style;
     s.left = (g.x / v.videoWidth) * 100 + '%';
     s.top = (g.y / v.videoHeight) * 100 + '%';
@@ -1518,6 +1533,7 @@ async function startLive() {
   };
   v.onloadedmetadata = place;
   try { await v.play(); } catch {}
+  if (live !== L) return; // inzwischen gestoppt
   place();
   try {
     const caps = (L.track.getCapabilities && L.track.getCapabilities()) || {};
@@ -1528,8 +1544,6 @@ async function startLive() {
       $('#lvTorch').onclick = async () => { on = !on; try { await L.track.applyConstraints({ advanced: [{ torch: on }] }); } catch {} };
     }
   } catch {}
-  $('#lvStop').onclick = () => { stopLive(); scan = freshScan(); renderScan(); };
-  $('#lvShot').onclick = () => liveShot(L);
   liveLoop(L);
 }
 
@@ -1601,7 +1615,7 @@ function renderLive() {
   h += ZONES.map((z) => '<div style="position:absolute;left:' + z.x * 100 + '%;top:' + z.y * 100 + '%;width:' + z.w * 100 + '%;height:' + z.h * 100 + '%;border:1px dashed rgba(255,255,255,.5);box-sizing:border-box"></div>').join('');
   h += '</div></div>';
   h += '<div class="m" id="lvMsg" style="margin:8px 0">Kamera wird gestartet …</div>';
-  h += '<div class="bar" style="margin-top:0"><button class="pri" id="lvShot">📸 Jetzt prüfen</button><button id="lvTorch" style="display:none">🔦 Licht</button><button id="lvStop">Foto / Galerie statt Live</button></div>';
+  h += '<div class="bar stick"><button class="pri" id="lvShot">📸 Jetzt prüfen</button><button id="lvTorch" style="display:none">🔦 Licht</button><button id="lvStop">Foto / Galerie statt Live</button></div>';
   $('#scanBody').innerHTML = h;
 }
 
@@ -1618,7 +1632,7 @@ function renderScan() {
   if (s.done) {
     const d = s.done;
     h += '<div class="card" style="display:block;margin-top:12px;border-color:var(--ok)"><b style="color:var(--ok)">✓ ' + esc(s.doneNote) + '</b><div class="t">' + esc(d.name) + '</div><div class="m">' + esc([d.year, d.set, d.number, d.variant].filter(Boolean).join(' · ')) + '</div></div>';
-    h += '<div class="bar"><button class="pri" id="scNext">' + (lastMode === 'live' ? '🎥' : '📷') + ' Nächste Karte</button><button id="scClose">Fertig</button></div>';
+    h += '<div class="bar stick"><button class="pri" id="scNext">' + (lastMode === 'live' ? '🎥' : '📷') + ' Nächste Karte</button><button id="scClose">Fertig</button></div>';
   } else if (!s.busy) {
     h += '<div class="row" style="margin-top:12px"><input id="scCode" placeholder="Code von Hand (z. B. AA-AS1)" value="' + esc(s.manualQ) + '" autocapitalize="characters"><button id="scGo" type="button" style="flex:none">Suchen</button></div>';
     if (s.status) h += '<div class="m" style="margin-top:8px">' + esc(s.status) + '</div>';
@@ -1638,12 +1652,12 @@ function renderScan() {
       h += '<div class="row"><div><label>Seriennummer (optional)</label><input id="scSer" value="' + esc(s.serial ? s.serial.txt : '') + '"></div><div><label>Anzahl</label><input id="scQty" type="number" min="1" value="1"></div></div>';
       h += '<div class="row"><div><label>Kategorie</label><select id="scCat">' + CATS.map((c) => '<option' + (c === cat ? ' selected' : '') + '>' + c + '</option>').join('') + '</select></div><div><label>Foto speichern</label><select id="scPhoto"><option value="back">als Rückseite</option><option value="front">als Vorderseite</option><option value="none">nicht speichern</option></select></div></div>';
       h += '<div class="m" id="scOwned" style="margin-top:8px"></div>';
-      h += '<p style="margin:12px 0 6px"><b>Ist das tatsächlich deine Karte? Soll sie hinzugefügt werden?</b></p><div class="bar" style="margin-top:0"><button class="pri" id="scYes">✓ Ja, hinzufügen</button><button id="scNew" style="display:none">Als zusätzliche Karte</button><button id="scNo">✗ Nein, andere Karte</button></div>';
+      h += '<div class="bar stick" style="display:block"><b style="font-size:15px">Ist das tatsächlich deine Karte? Soll sie hinzugefügt werden?</b><div class="bar" style="margin-top:8px"><button class="pri" id="scYes">✓ Ja, hinzufügen</button><button id="scNew" style="display:none">Als zusätzliche Karte</button><button id="scNo">✗ Nein, andere Karte</button></div></div>';
     } else if (s.photo) {
       h += '<div class="bar"><button id="scManual">Neue Karte ohne Checklist anlegen</button></div>';
     }
     if (s.text.trim()) h += '<details style="margin-top:10px"><summary class="m">Gelesener Text</summary><pre class="m" style="white-space:pre-wrap">' + esc(s.text.trim().slice(0, 1500)) + '</pre></details>';
-    h += '<div class="bar"><button id="scClose">Schließen</button></div>';
+    h += '<div class="bar' + (sel ? '' : ' stick') + '"><button id="scClose">Schließen</button></div>';
   }
   $('#scanBody').innerHTML = h;
   bindScan(s.done || s.busy ? null : sel);
