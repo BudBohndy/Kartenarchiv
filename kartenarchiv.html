@@ -107,6 +107,7 @@ a.btn{display:inline-block;background:var(--panel);border:1px solid var(--line);
 <dialog id="dDet"><div id="det"></div></dialog>
 
 <dialog id="dSet"><div id="setBody"></div></dialog>
+<dialog id="dCrop"><div id="cropBody"></div></dialog>
 <dialog id="dScan"><div id="scanBody"></div></dialog>
 
 <dialog id="dMenu"><div>
@@ -227,6 +228,137 @@ function shrink(file, max = 800, q = 0.72) {
     img.onerror = rej;
     img.src = u;
   });
+}
+
+/* ---------- Cover-Editor: Zuschneiden, Rand entfernen, einheitlicher Hintergrund (3:2 Querformat) ---------- */
+function cropCover(srcUrl, onSave, onDone) {
+  const W = 900, H = 600;
+  const dlg = $('#dCrop'), body = $('#cropBody');
+  let src = null, trim = null, bg = 'auto', mode = 'auto', s = 1, ox = 0, oy = 0, autoCol = [255, 255, 255], trimOn = true, minZ = 0.2, maxZ = 4;
+  body.innerHTML = `<h3 style="margin:0 0 8px">Cover bearbeiten</h3>
+    <canvas id="cvC" width="${W}" height="${H}" style="width:100%;aspect-ratio:3/2;border-radius:10px;touch-action:none;background:#888;display:block"></canvas>
+    <div class="m" style="margin:6px 0">Mit einem Finger verschieben, mit zwei Fingern oder dem Regler zoomen.</div>
+    <input id="cvZ" type="range" min="0" max="1000" value="500" style="width:100%">
+    <div class="bar"><button id="cvFit">Einpassen</button><button id="cvFill">Füllen</button><button id="cvTrim" class="pri">Rand: Auto</button><button id="cvRot">⟳ Drehen</button></div>
+    <div class="m">Hintergrund:</div>
+    <div class="bar" id="cvBg"><button data-b="auto" class="pri">Auto</button><button data-b="#ffffff">Weiß</button><button data-b="#000000">Schwarz</button><button data-b="#808080">Grau</button></div>
+    <div class="bar stick"><button class="pri" id="cvOk">Übernehmen</button><button id="cvCancel">Abbrechen</button></div>`;
+  const cv = $('#cvC'), ctx = cv.getContext('2d');
+  const bgCol = () => (bg === 'auto' ? `rgb(${autoCol.join(',')})` : bg);
+  const draw = () => {
+    ctx.fillStyle = bgCol();
+    ctx.fillRect(0, 0, W, H);
+    if (src && trim) ctx.drawImage(src, trim.x, trim.y, trim.w, trim.h, ox, oy, trim.w * s, trim.h * s);
+  };
+  const base = () => ({ fit: Math.min(W / trim.w, H / trim.h), fill: Math.max(W / trim.w, H / trim.h) });
+  const center = () => { ox = (W - trim.w * s) / 2; oy = (H - trim.h * s) / 2; };
+  const setScale = (ns, cx = W / 2, cy = H / 2) => {
+    ns = Math.max(minZ * base().fit, Math.min(maxZ * base().fill, ns));
+    ox = cx - ((cx - ox) / s) * ns; oy = cy - ((cy - oy) / s) * ns; s = ns;
+    $('#cvZ').value = Math.round((Math.log(s / (minZ * base().fit)) / Math.log((maxZ * base().fill) / (minZ * base().fit))) * 1000);
+  };
+  const fit = (k) => { s = base()[k]; center(); setScale(s); center(); draw(); };
+  // Randerkennung: entfernt einfarbige Ränder (weiß, schwarz, beliebig) an jeder Seite einzeln
+  const detect = () => {
+    const k = Math.min(1, 500 / Math.max(src.width, src.height));
+    const w = Math.max(1, Math.round(src.width * k)), hh = Math.max(1, Math.round(src.height * k));
+    const t = document.createElement('canvas'); t.width = w; t.height = hh;
+    const tc = t.getContext('2d', { willReadFrequently: true }); tc.drawImage(src, 0, 0, w, hh);
+    const d = tc.getImageData(0, 0, w, hh).data;
+    const px = (x, y) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+    const dist = (p, q) => Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]);
+    const line = (n, isRow) => { // gibt Medianfarbe und Anteil gleichfarbiger Pixel zurück
+      const len = isRow ? w : hh, arr = [];
+      for (let i = 0; i < len; i++) arr.push(isRow ? px(i, n) : px(n, i));
+      const med = [0, 1, 2].map((c) => arr.map((p) => p[c]).sort((a, b) => a - b)[arr.length >> 1]);
+      return { med, ok: arr.filter((p) => dist(p, med) < 60).length / len };
+    };
+    const edge = (from, step, max, isRow) => {
+      let n = from, first = null, cnt = 0, cols = [];
+      while (cnt < max) {
+        const l = line(n, isRow);
+        if (l.ok < 0.94) break;
+        if (!first) first = l.med; else if (dist(first, l.med) > 70) break;
+        cols.push(l.med); cnt++; n += step;
+      }
+      return { cnt, col: cols.length ? cols[0] : null };
+    };
+    const T = edge(0, 1, Math.floor(hh * 0.3), true), B = edge(hh - 1, -1, Math.floor(hh * 0.3), true);
+    const L = edge(0, 1, Math.floor(w * 0.3), false), R = edge(w - 1, -1, Math.floor(w * 0.3), false);
+    const m = 1 / k, pad = 1; // 1 Pixel zusätzlich wegschneiden (Kantenglättung)
+    const x = Math.round((L.cnt + (L.cnt ? pad : 0)) * m), y = Math.round((T.cnt + (T.cnt ? pad : 0)) * m);
+    const x2 = src.width - Math.round((R.cnt + (R.cnt ? pad : 0)) * m), y2 = src.height - Math.round((B.cnt + (B.cnt ? pad : 0)) * m);
+    const cols = [T, B, L, R].filter((e) => e.cnt && e.col).map((e) => e.col);
+    // Hintergrundfarbe: Randfarbe, sonst Durchschnitt der Bildkante
+    let col = cols.length ? [0, 1, 2].map((c) => Math.round(cols.reduce((s2, p) => s2 + p[c], 0) / cols.length)) : null;
+    if (!col) { const e1 = [px(0, 0), px(w - 1, 0), px(0, hh - 1), px(w - 1, hh - 1)]; col = [0, 1, 2].map((c) => Math.round(e1.reduce((s2, p) => s2 + p[c], 0) / 4)); }
+    return { rect: x2 - x > 20 && y2 - y > 20 ? { x, y, w: x2 - x, h: y2 - y } : { x: 0, y: 0, w: src.width, h: src.height }, col };
+  };
+  const apply = () => {
+    const det = detect();
+    trim = trimOn ? det.rect : { x: 0, y: 0, w: src.width, h: src.height };
+    autoCol = det.col;
+    const ar = trim.w / trim.h;
+    fit(ar > 1.2 && ar < 1.8 ? 'fill' : 'fit');
+  };
+  const close = () => { dlg.close(); if (onDone) onDone(); };
+  // Gesten
+  const ptrs = new Map(); let last = null;
+  const scale = () => W / cv.getBoundingClientRect().width;
+  cv.onpointerdown = (e) => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); last = null; };
+  cv.onpointerup = cv.onpointercancel = (e) => { ptrs.delete(e.pointerId); last = null; };
+  cv.onpointermove = (e) => {
+    if (!ptrs.has(e.pointerId) || !trim) return;
+    const prev = ptrs.get(e.pointerId); const k = scale();
+    if (ptrs.size === 1) { ox += (e.clientX - prev[0]) * k; oy += (e.clientY - prev[1]) * k; }
+    else if (ptrs.size === 2) {
+      const o = [...ptrs.entries()].find(([id]) => id !== e.pointerId)[1];
+      const d0 = Math.hypot(prev[0] - o[0], prev[1] - o[1]), d1 = Math.hypot(e.clientX - o[0], e.clientY - o[1]);
+      const r = cv.getBoundingClientRect();
+      if (d0 > 0) setScale(s * (d1 / d0), ((e.clientX + o[0]) / 2 - r.left) * k, ((e.clientY + o[1]) / 2 - r.top) * k);
+    }
+    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    draw();
+  };
+  cv.onwheel = (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(), k = scale(); setScale(s * (e.deltaY < 0 ? 1.1 : 0.9), (e.clientX - r.left) * k, (e.clientY - r.top) * k); draw(); };
+  $('#cvZ').oninput = (e) => {
+    const lo = minZ * base().fit, hi = maxZ * base().fill;
+    setScale(lo * Math.pow(hi / lo, e.target.value / 1000)); draw();
+  };
+  $('#cvFit').onclick = () => fit('fit');
+  $('#cvFill').onclick = () => fit('fill');
+  $('#cvTrim').onclick = () => { trimOn = !trimOn; $('#cvTrim').textContent = 'Rand: ' + (trimOn ? 'Auto' : 'Aus'); $('#cvTrim').classList.toggle('pri', trimOn); apply(); };
+  $('#cvRot').onclick = () => {
+    const c = document.createElement('canvas'); c.width = src.height; c.height = src.width;
+    const x = c.getContext('2d'); x.translate(c.width / 2, c.height / 2); x.rotate(Math.PI / 2); x.drawImage(src, -src.width / 2, -src.height / 2);
+    src = c; apply();
+  };
+  $('#cvBg').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    bg = b.dataset.b;
+    [...$('#cvBg').children].forEach((x) => x.classList.toggle('pri', x === b));
+    draw();
+  };
+  $('#cvCancel').onclick = close;
+  dlg.oncancel = () => { if (onDone) onDone(); };
+  $('#cvOk').onclick = () => {
+    const out = document.createElement('canvas'); out.width = W; out.height = H;
+    const oc = out.getContext('2d'); oc.fillStyle = bgCol(); oc.fillRect(0, 0, W, H);
+    oc.drawImage(src, trim.x, trim.y, trim.w, trim.h, ox, oy, trim.w * s, trim.h * s);
+    const data = out.toDataURL('image/jpeg', 0.82);
+    close();
+    onSave(data);
+  };
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+    src = document.createElement('canvas'); src.width = Math.round(img.naturalWidth * k); src.height = Math.round(img.naturalHeight * k);
+    src.getContext('2d').drawImage(img, 0, 0, src.width, src.height);
+    apply();
+  };
+  img.onerror = () => { alert('Das Bild konnte nicht geladen werden.'); close(); };
+  img.src = srcUrl;
+  dlg.showModal();
 }
 
 async function ebaySearch(q) {
@@ -1074,6 +1206,7 @@ function showSet(key) {
   const pct = t ? Math.round((e.have * 100) / t) : 0;
   const rich = cl.some((x) => x.variant || x.copies || x.group || x.extra) || t > 400;
   const saveCfg = async (patch) => {
+    if (patch.cover && patch.coverThumb === null) patch.coverThumb = await makeThumb(patch.cover);
     await putSet({ ...e.cfg, key: e.key, title: e.title, set: e.set, year: e.year, checklist: cl, ...patch });
     sets = await getAllSets();
     render();
@@ -1086,7 +1219,7 @@ function showSet(key) {
     <div class="m">${t ? `${e.have} von ${t.toLocaleString('de-DE')} Einträgen · ${(t - e.have).toLocaleString('de-DE')} fehlen` : `${e.count} Karten erfasst`}</div>
     ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}
     ${t ? '' : '<div class="m" style="margin:10px 0">Noch keine Checklist. Lade eine Datei (PDF, Excel oder CSV), z. B. von topps.com. Die Anzahl ergibt sich aus den Einträgen.</div>'}
-    <div class="bar" style="margin-top:8px"><label class="btn" style="margin:0">🖼 ${cv ? 'Cover ändern' : 'Cover hinzufügen'}<input id="sCover" type="file" accept="image/*" hidden></label>${cv ? '<button id="sCoverDel">Cover entfernen</button>' : ''}</div>
+    <div class="bar" style="margin-top:8px"><label class="btn" style="margin:0">🖼 ${cv ? 'Cover ändern' : 'Cover hinzufügen'}<input id="sCover" type="file" accept="image/*" hidden></label>${cv ? '<button id="sCoverEdit">✂️ Zuschneiden</button><button id="sCoverDel">Entfernen</button>' : ''}</div>
     <div class="bar"><label class="btn" style="margin:0">📂 Checklist-Datei laden<input id="sFile" type="file" accept=".pdf,.xls,.xlsx,.xlsm,.ods,.csv,.tsv,.txt,text/*,application/pdf" hidden></label><a class="btn" id="sFind" target="_blank" rel="noopener">Checklist suchen ↗</a>${cl.length ? '<button id="sInspect">🔍 Felder prüfen</button><button class="dng" id="sClear">Checklist löschen</button>' : ''}</div>
     <div class="m" id="sMsg" style="margin:6px 0"></div>
     <div id="sCheck"></div>
@@ -1096,15 +1229,14 @@ function showSet(key) {
     <div id="sGrid"></div>
     <div class="bar"><button id="sMiss">Fehlende (gefiltert) kopieren</button><button id="sWish">Fehlende (gefiltert) → Wunschliste</button></div>` : ''}
     <div class="bar stick"><button id="sRename">✏️ Umbenennen</button><button class="dng" id="sDelSet">Set löschen</button><button id="sClose">Schließen</button></div>`;
-  $('#sCover').onchange = async (ev) => {
+  $('#sCover').onchange = (ev) => {
     const f = ev.target.files[0];
     ev.target.value = '';
     if (!f) return;
-    try {
-      const cover = await shrink(f, 900, 0.75);
-      await saveCfg({ cover, coverThumb: await makeThumb(cover) });
-    } catch (err) { alert('Das Bild konnte nicht verarbeitet werden.'); }
+    const u = URL.createObjectURL(f);
+    cropCover(u, (cover) => saveCfg({ cover, coverThumb: null }).catch(() => alert('Das Cover konnte nicht gespeichert werden.')), () => URL.revokeObjectURL(u));
   };
+  if ($('#sCoverEdit')) $('#sCoverEdit').onclick = () => cropCover(cv, (cover) => saveCfg({ cover, coverThumb: null }).catch(() => alert('Das Cover konnte nicht gespeichert werden.')));
   if ($('#sCoverDel')) $('#sCoverDel').onclick = () => saveCfg({ cover: null, coverThumb: null });
   $('#sRename').onclick = async () => {
     const name = prompt('Neuer Name des Sets (ohne Jahr):', e.set || '');
