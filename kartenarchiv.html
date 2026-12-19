@@ -322,7 +322,7 @@ function cardHtml(c) {
     c.category && `<span class="chip">${esc(c.category)}</span>`,
     c.condition && `<span class="chip">${esc(c.condition)}</span>`,
     !c.wish && c.qty > 1 && `<span class="chip">×${c.qty}</span>`,
-    c.marketPrice != null && `<span class="chip">Wert ${money(c.marketPrice)}</span>`,
+    c.marketPrice != null && `<span class="chip">Letzter Verkauf ${money(c.marketPrice)}</span>`,
     lc && `<span class="chip ${hit ? 'hit' : ''}">eBay: ${lc.n} Angebote${lc.min != null ? ' ab ' + money(lc.min, lc.cur) : ''}</span>`,
   ].filter(Boolean).join('');
   return `<div class="card" data-id="${c.id}">${c.photo ? `<img src="${c.thumb || c.photo}" alt="" loading="lazy">` : '<div class="ph"></div>'}
@@ -588,7 +588,7 @@ function showDetail(id) {
     <div class="m">${esc([makerOf(c), c.year, c.set, c.number && '#' + c.number, c.variant, c.category, c.condition].filter(Boolean).join(' · '))}</div>
     ${c.code ? `<div class="m">Code: ${esc(c.code)}</div>` : ''}
     <div class="m">${c.wish ? 'Wunschpreis: ' + money(c.targetPrice) : `Anzahl ${c.qty} · Kaufpreis ${money(c.buyPrice)}`}</div>
-    ${c.marketPrice != null ? `<div>Marktpreis: <b>${money(c.marketPrice)}</b> <span class="m">(${c.marketSrc === 'sales' ? 'Ø der letzten ' + latestSales(c).length + ' Verkäufe, ' : ''}Stand ${esc(c.marketDate)})</span></div>` : '<div class="m">Noch kein Marktpreis (Verkäufe unten eintragen oder über „Bearbeiten“).</div>'}
+    ${c.marketPrice != null ? `<div>Letzter Verkauf: <b>${money(c.marketPrice)}</b> <span class="m">(${c.marketSrc === 'sales' ? 'Ø der letzten ' + latestSales(c).length + ' Verkäufe, ' : ''}Stand ${esc(c.marketDate)})</span></div>` : '<div class="m">Noch kein Marktpreis (Verkäufe unten eintragen oder über „Bearbeiten“).</div>'}
     ${salesHtml(c)}
     ${c.notes ? `<p>${esc(c.notes)}</p>` : ''}
     <label>eBay-Suchbegriff</label><input id="dq" value="${esc(q)}">
@@ -1045,7 +1045,7 @@ function renderSets(term) {
         const t = e.list.length;
         const pct = t ? Math.round((e.have * 100) / t) : 0;
         const th = e.cfg.coverThumb || e.cfg.cover;
-        return `<div class="card" data-set="${esc(e.key)}" style="display:flex;gap:12px;align-items:center">${th ? `<img src="${th}" alt="" loading="lazy" style="width:56px;height:78px;object-fit:cover;border-radius:6px;flex:none">` : ''}<div style="flex:1;min-width:0"><div class="t">${esc(e.title)}</div>
+        return `<div class="card" data-set="${esc(e.key)}" style="display:flex;gap:12px;align-items:center">${th ? `<img src="${th}" alt="" loading="lazy" style="width:104px;height:70px;object-fit:contain;border-radius:6px;flex:none;background:rgba(128,128,128,.12)">` : ''}<div style="flex:1;min-width:0"><div class="t">${esc(e.title)}</div>
           <div class="m">${t ? `${e.have} / ${t.toLocaleString('de-DE')} Einträge (${pct} %)` : `${e.count} Karten erfasst · noch keine Checklist (Datei laden)`}</div>
           ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div></div>`;
       }).join('')
@@ -1069,7 +1069,7 @@ function showSet(key) {
   };
   const cv = e.cfg.cover;
   $('#setBody').innerHTML = `
-    ${cv ? `<img src="${cv}" alt="Cover" style="width:100%;max-height:280px;object-fit:contain;border-radius:10px;background:rgba(128,128,128,.12);margin-bottom:8px">` : ''}
+    ${cv ? `<img src="${cv}" alt="Cover" style="width:100%;aspect-ratio:3/2;object-fit:contain;border-radius:10px;background:rgba(128,128,128,.12);margin-bottom:8px">` : ''}
     <h3 style="margin:0 0 4px">${esc(e.title)}</h3>
     <div class="m">${t ? `${e.have} von ${t.toLocaleString('de-DE')} Einträgen · ${(t - e.have).toLocaleString('de-DE')} fehlen` : `${e.count} Karten erfasst`}</div>
     ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}
@@ -1089,7 +1089,7 @@ function showSet(key) {
     ev.target.value = '';
     if (!f) return;
     try {
-      const cover = await shrink(f, 700, 0.75);
+      const cover = await shrink(f, 900, 0.75);
       await saveCfg({ cover, coverThumb: await makeThumb(cover) });
     } catch (err) { alert('Das Bild konnte nicht verarbeitet werden.'); }
   };
