@@ -1044,9 +1044,10 @@ function renderSets(term) {
     ? rows.map((e) => {
         const t = e.list.length;
         const pct = t ? Math.round((e.have * 100) / t) : 0;
-        return `<div class="card" data-set="${esc(e.key)}" style="display:block"><div class="t">${esc(e.title)}</div>
+        const th = e.cfg.coverThumb || e.cfg.cover;
+        return `<div class="card" data-set="${esc(e.key)}" style="display:flex;gap:12px;align-items:center">${th ? `<img src="${th}" alt="" loading="lazy" style="width:56px;height:78px;object-fit:cover;border-radius:6px;flex:none">` : ''}<div style="flex:1;min-width:0"><div class="t">${esc(e.title)}</div>
           <div class="m">${t ? `${e.have} / ${t.toLocaleString('de-DE')} Einträge (${pct} %)` : `${e.count} Karten erfasst · noch keine Checklist (Datei laden)`}</div>
-          ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div>`;
+          ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}</div></div>`;
       }).join('')
     : '<div class="empty">Noch keine Sets.<br>Lege eins an oder erfasse Karten mit Jahr und Set.</div>');
   $('#newSet').onclick = newSet;
@@ -1061,16 +1062,19 @@ function showSet(key) {
   const pct = t ? Math.round((e.have * 100) / t) : 0;
   const rich = cl.some((x) => x.variant || x.copies || x.group || x.extra) || t > 400;
   const saveCfg = async (patch) => {
-    await putSet({ key: e.key, title: e.title, set: e.set, year: e.year, checklist: cl, ...patch });
+    await putSet({ ...e.cfg, key: e.key, title: e.title, set: e.set, year: e.year, checklist: cl, ...patch });
     sets = await getAllSets();
     render();
     showSet(key);
   };
+  const cv = e.cfg.cover;
   $('#setBody').innerHTML = `
+    ${cv ? `<img src="${cv}" alt="Cover" style="width:100%;max-height:280px;object-fit:contain;border-radius:10px;background:rgba(128,128,128,.12);margin-bottom:8px">` : ''}
     <h3 style="margin:0 0 4px">${esc(e.title)}</h3>
     <div class="m">${t ? `${e.have} von ${t.toLocaleString('de-DE')} Einträgen · ${(t - e.have).toLocaleString('de-DE')} fehlen` : `${e.count} Karten erfasst`}</div>
     ${t ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ''}
     ${t ? '' : '<div class="m" style="margin:10px 0">Noch keine Checklist. Lade eine Datei (PDF, Excel oder CSV), z. B. von topps.com. Die Anzahl ergibt sich aus den Einträgen.</div>'}
+    <div class="bar" style="margin-top:8px"><label class="btn" style="margin:0">🖼 ${cv ? 'Cover ändern' : 'Cover hinzufügen'}<input id="sCover" type="file" accept="image/*" hidden></label>${cv ? '<button id="sCoverDel">Cover entfernen</button>' : ''}</div>
     <div class="bar"><label class="btn" style="margin:0">📂 Checklist-Datei laden<input id="sFile" type="file" accept=".pdf,.xls,.xlsx,.xlsm,.ods,.csv,.tsv,.txt,text/*,application/pdf" hidden></label><a class="btn" id="sFind" target="_blank" rel="noopener">Checklist suchen ↗</a>${cl.length ? '<button id="sInspect">🔍 Felder prüfen</button><button class="dng" id="sClear">Checklist löschen</button>' : ''}</div>
     <div class="m" id="sMsg" style="margin:6px 0"></div>
     <div id="sCheck"></div>
@@ -1080,6 +1084,16 @@ function showSet(key) {
     <div id="sGrid"></div>
     <div class="bar"><button id="sMiss">Fehlende (gefiltert) kopieren</button><button id="sWish">Fehlende (gefiltert) → Wunschliste</button></div>` : ''}
     <div class="bar"><button id="sRename">✏️ Umbenennen</button><button class="dng" id="sDelSet">Set löschen</button><button id="sClose">Schließen</button></div>`;
+  $('#sCover').onchange = async (ev) => {
+    const f = ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    try {
+      const cover = await shrink(f, 700, 0.75);
+      await saveCfg({ cover, coverThumb: await makeThumb(cover) });
+    } catch (err) { alert('Das Bild konnte nicht verarbeitet werden.'); }
+  };
+  if ($('#sCoverDel')) $('#sCoverDel').onclick = () => saveCfg({ cover: null, coverThumb: null });
   $('#sRename').onclick = async () => {
     const name = prompt('Neuer Name des Sets (ohne Jahr):', e.set || '');
     if (name == null || !name.trim()) return;
@@ -1097,7 +1111,8 @@ function showSet(key) {
       const keepList = target && target.checklist && target.checklist.length ? target.checklist : cl;
       for (const c of mine) await putCard({ ...c, set: nc.set, year: nc.year });
       if (nk !== e.key && sets.find((s) => s.key === e.key)) await delSet(e.key);
-      if (cl.length || target || sets.find((s) => s.key === e.key)) await putSet({ key: nk, title: setTitle(nc), set: nc.set, year: nc.year, total: null, checklist: keepList });
+      const cvr = (target && target.cover) || e.cfg.cover || null;
+      if (cl.length || cvr || target || sets.find((s) => s.key === e.key)) await putSet({ key: nk, title: setTitle(nc), set: nc.set, year: nc.year, total: null, checklist: keepList, cover: cvr, coverThumb: (target && target.cover ? target.coverThumb : e.cfg.coverThumb) || null });
     } catch (err) { return alert('Umbenennen fehlgeschlagen: ' + (err && err.message ? err.message : err)); }
     sets = await getAllSets();
     await reload();
