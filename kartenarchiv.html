@@ -51,8 +51,12 @@ dialog::backdrop{background:#000a}
 label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 .row{display:flex;gap:8px}.row>*{flex:1}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.pics{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%}
+.pics.side{flex-direction:row;align-items:flex-start}
+.pic{display:block;max-width:100%;max-height:36vh;max-height:36dvh;width:auto;height:auto;object-fit:contain;border-radius:8px;background:var(--panel)}
+.pics.side .pic{flex:1 1 0;min-width:0;max-width:calc(50% - 4px)}
+#fPics .pic{max-height:24vh;max-height:24dvh}
 .big{width:100%;max-height:34vh;max-height:34dvh;object-fit:contain;border-radius:8px;background:var(--panel)}
-#fPrev,#fPrevB{max-height:22vh;max-height:22dvh}
 #lvWrap{max-width:calc(56dvh * var(--ar,.75));margin:0 auto}
 .off{display:flex;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
 .off a{color:var(--tx);text-decoration:none;flex:1}
@@ -102,7 +106,7 @@ button.pri{background:linear-gradient(180deg,#f7c551,#e8a921)}
     <label class="btn" style="margin:0">Code scannen<input id="fCodeScan" type="file" accept="image/*" hidden></label>
   </div>
   <div class="m" style="margin-top:6px">Tipp: Die Texterkennung nutzt die Rückseite, sobald eine vorhanden ist. „Code scannen“ liest Barcodes und QR-Codes aus einem Foto.</div>
-  <div class="row" style="margin-top:8px"><img id="fPrev" class="big" hidden alt=""><img id="fPrevB" class="big" hidden alt=""></div>
+  <div class="pics" id="fPics" style="margin-top:8px"><img id="fPrev" class="pic" hidden alt=""><img id="fPrevB" class="pic" hidden alt=""></div>
   <div id="ocrOut" class="m"></div>
   <label>Name / Spieler / Motiv</label><input id="fName" required>
   <div class="row"><div><label>Set</label><input id="fSet" placeholder="z. B. Topps Chrome"></div><div><label>Jahr</label><input id="fYear" inputmode="numeric"></div></div>
@@ -564,12 +568,20 @@ let ocrFront = null; // hochauflösende Kopien, nur für die Texterkennung
 let ocrBack = null;
 let photoBack = null;
 
+// Bilder nebeneinander nur, wenn alle im Hochformat sind; sonst untereinander (nie über den Rand hinaus)
+function layoutPics(box) {
+  if (!box) return;
+  const imgs = [...box.querySelectorAll('img')].filter((i) => !i.hidden);
+  const upd = () => box.classList.toggle('side', imgs.length > 1 && imgs.every((i) => i.naturalWidth && i.naturalHeight >= i.naturalWidth));
+  imgs.forEach((i) => { if (i.complete) upd(); else i.addEventListener('load', upd, { once: true }); });
+}
 function updatePrev() {
   $('#fPrev').hidden = !photoData;
   if (photoData) $('#fPrev').src = photoData;
   $('#fPrevB').hidden = !photoBack;
   if (photoBack) $('#fPrevB').src = photoBack;
   $('#fBackDel').hidden = !photoBack;
+  layoutPics($('#fPics'));
   $('#fEditF').hidden = !photoData;
   $('#fEditB').hidden = !photoBack;
 }
@@ -779,7 +791,7 @@ function showDetail(id) {
   if (!c) return;
   const q = queryOf(c);
   $('#det').innerHTML = `
-    ${c.photo || c.photoBack ? `<div class="row" style="align-items:flex-start">${c.photo ? `<img class="big" src="${c.photo}" alt="Vorderseite">` : ''}${c.photoBack ? `<img class="big" src="${c.photoBack}" alt="Rückseite">` : ''}</div><div class="bar" style="margin-top:6px">${c.photo ? '<button id="dImgF">✂️ Vorderseite bearbeiten</button>' : ''}${c.photoBack ? '<button id="dImgB">✂️ Rückseite bearbeiten</button>' : ''}</div>` : ''}
+    ${c.photo || c.photoBack ? `<div class="pics">${c.photo ? `<img class="pic" src="${c.photo}" alt="Vorderseite">` : ''}${c.photoBack ? `<img class="pic" src="${c.photoBack}" alt="Rückseite">` : ''}</div>` : ''}
     <h3 style="margin:10px 0 2px">${esc(c.name)}</h3>
     <div class="m">${esc([makerOf(c), c.year, c.set, c.number && '#' + c.number, c.variant, c.category, c.condition].filter(Boolean).join(' · '))}</div>
     ${c.code ? `<div class="m">Code: ${esc(c.code)}</div>` : ''}
@@ -800,14 +812,7 @@ function showDetail(id) {
       <button id="dDel" class="dng">Löschen</button>
       <button id="dClose">Schließen</button>
     </div>`;
-  const editPhoto = (field) => cropCover(c[field], async (data) => {
-    c[field] = data;
-    try { await putCard(c); } catch (err) { return; }
-    await reload();
-    showDetail(c.id);
-  }, null, { sizes: SIZES_CARD, title: field === 'photo' ? 'Vorderseite bearbeiten' : 'Rückseite bearbeiten' });
-  if ($('#dImgF')) $('#dImgF').onclick = () => editPhoto('photo');
-  if ($('#dImgB')) $('#dImgB').onclick = () => editPhoto('photoBack');
+  layoutPics($('#det .pics'));
   bindSales(c);
   const setSold = () => { $('#dSold').href = soldUrl($('#dq').value); $('#dAct').href = activeUrl($('#dq').value); };
   setSold();
@@ -837,7 +842,11 @@ function showDetail(id) {
       out.textContent = 'Fehler: ' + e.message;
     }
   };
-  if (!$('#dDet').open) $('#dDet').showModal();
+  if (!$('#dDet').open) {
+    $('#dDet').showModal();
+    // Kein Textfeld automatisch fokussieren, sonst öffnet sich die Bildschirmtastatur
+    if (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) document.activeElement.blur();
+  }
 }
 
 async function checkAll() {
