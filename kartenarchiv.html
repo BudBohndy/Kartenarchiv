@@ -1181,9 +1181,28 @@ async function newSet() {
   showSet(key);
 }
 
+const SET_SORTS = [['name', 'Name A–Z'], ['namez', 'Name Z–A'], ['yeard', 'Jahr (neu → alt)'], ['yeara', 'Jahr (alt → neu)'], ['pctd', 'Fortschritt (hoch → niedrig)'], ['pcta', 'Fortschritt (niedrig → hoch)'], ['miss', 'Meiste fehlende Karten'], ['have', 'Meiste vorhandene Karten'], ['size', 'Größte Checklist zuerst']];
+let setSort = 'name';
+try { const v = localStorage.getItem('setSort'); if (SET_SORTS.some((x) => x[0] === v)) setSort = v; } catch (err) {}
 function renderSets(term) {
-  const rows = setModel().filter((e) => !term || e.title.toLowerCase().includes(term)).sort((x, y) => x.title.localeCompare(y.title, 'de'));
-  const addBtn = '<div class="bar" style="margin:0 0 12px"><button class="pri" id="newSet">+ Neues Set anlegen</button></div>';
+  const T = (e) => e.list.length;
+  const P = (e) => (T(e) ? e.have / T(e) : -1);
+  const byName = (x, y) => (x.set || x.title).localeCompare(y.set || y.title, 'de', { numeric: true }) || yr(x) - yr(y);
+  const yr = (e) => parseInt(e.year, 10) || 0;
+  const CMP = {
+    name: byName,
+    namez: (x, y) => byName(y, x),
+    yeard: (x, y) => yr(y) - yr(x) || byName(x, y),
+    yeara: (x, y) => (yr(x) || 9999) - (yr(y) || 9999) || byName(x, y),
+    pctd: (x, y) => P(y) - P(x) || byName(x, y),
+    pcta: (x, y) => (P(x) < 0 ? 2 : P(x)) - (P(y) < 0 ? 2 : P(y)) || byName(x, y),
+    miss: (x, y) => (T(y) - y.have) - (T(x) - x.have) || byName(x, y),
+    have: (x, y) => y.have - x.have || byName(x, y),
+    size: (x, y) => T(y) - T(x) || byName(x, y),
+  };
+  const rows = setModel().filter((e) => !term || e.title.toLowerCase().includes(term)).sort(CMP[setSort] || byName);
+  const addBtn = '<div class="bar" style="margin:0 0 12px"><button class="pri" id="newSet">+ Neues Set anlegen</button></div>'
+    + '<div class="frow" style="margin-bottom:10px"><select id="setSortSel" aria-label="Sets sortieren">' + SET_SORTS.map(([v, l]) => '<option value="' + v + '"' + (v === setSort ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>';
   $('#list').innerHTML = addBtn + (rows.length
     ? rows.map((e) => {
         const t = e.list.length;
@@ -1195,6 +1214,7 @@ function renderSets(term) {
       }).join('')
     : '<div class="empty">Noch keine Sets.<br>Lege eins an oder erfasse Karten mit Jahr und Set.</div>');
   $('#newSet').onclick = newSet;
+  $('#setSortSel').onchange = (ev) => { setSort = ev.target.value; try { localStorage.setItem('setSort', setSort); } catch (err) {} renderSets(term); };
   document.querySelectorAll('[data-set]').forEach((el) => (el.onclick = () => showSet(el.dataset.set)));
 }
 
