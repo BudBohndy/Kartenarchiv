@@ -134,7 +134,7 @@ button.pri{background:linear-gradient(180deg,#f7c551,#e8a921)}
   <div class="bar"><button id="xJson">Backup (JSON)</button><button id="xCsv">Export (CSV)</button>
   <label class="btn" style="margin:0">Backup laden<input id="iJson" type="file" accept="application/json" hidden></label></div>
   <div class="m" id="mStore" style="margin-top:12px">Speicher wird geprüft …</div>
-  <div class="bar"><button id="mShrink">Bilder verkleinern (Speicher sparen)</button></div>
+  <div class="bar"><button id="mCheck">Speicher prüfen</button><button id="mShrink">Bilder verkleinern (Speicher sparen)</button></div>
   <div class="bar stick"><button id="mClose">Schließen</button></div>
 </div></dialog>
 
@@ -160,18 +160,36 @@ const store = (m) => db.transaction('cards', m).objectStore('cards');
 const wrap = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const getAll = () => wrap(store('readonly').getAll());
 // Schreibt erst als erledigt, wenn die Transaktion wirklich abgeschlossen ist (sonst gehen Quota-Fehler unbemerkt verloren)
-const txPut = (name, obj) => new Promise((res, rej) => {
+const attachDb = () => { db.onclose = () => { openDb().then((d) => { db = d; attachDb(); }).catch(() => {}); }; db.onversionchange = () => db.close(); };
+const txPutOnce = (name, obj) => new Promise((res, rej) => {
   const tx = db.transaction(name, 'readwrite');
   tx.objectStore(name).put(obj);
   tx.oncomplete = () => res();
   tx.onabort = tx.onerror = () => rej(tx.error || new Error('Speichern abgebrochen'));
 });
+async function txPut(name, obj) {
+  try { return await txPutOnce(name, obj); } catch (err) {
+    // Android schließt die Datenbank-Verbindung manchmal im Hintergrund: neu öffnen und noch einmal versuchen
+    if (err && err.name === 'InvalidStateError') { db = await openDb(); attachDb(); return txPutOnce(name, obj); }
+    throw err;
+  }
+}
+const isQuota = (e) => !!e && (e.name === 'QuotaExceededError' || /quota|full|voll/i.test(String(e.message || '')));
+const errText = (e) => (e && (e.name ? e.name + ': ' : '') + (e.message || '')) || String(e);
+async function persistedText() {
+  try { return (await navigator.storage.persisted()) ? 'dauerhaft geschützt' : 'nicht dauerhaft geschützt'; } catch { return ''; }
+}
 const mb = (n) => (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' MB';
 async function storageText() {
   try {
     const e = await navigator.storage.estimate();
     return ' (belegt: ' + mb(e.usage || 0) + ' von ' + mb(e.quota || 0) + ')';
   } catch { return ''; }
+}
+// WebP spart ca. 25–30 % Speicher gegenüber JPEG (Android-Chrome kann es); sonst JPEG
+function encodeImg(canvas, q) {
+  try { const d = canvas.toDataURL('image/webp', q); if (d.startsWith('data:image/webp')) return d; } catch {}
+  return canvas.toDataURL('image/jpeg', q);
 }
 function loadPic(src) {
   return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
@@ -183,21 +201,39 @@ async function recode(src, max, q) {
   c.width = Math.round(im.width * k);
   c.height = Math.round(im.height * k);
   c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', q);
+  return encodeImg(c, q);
 }
 const makeThumb = (src) => recode(src, 220, 0.7);
 async function putCard(c) {
   c.thumb = c.photo ? await makeThumb(c.photo).catch(() => null) : null; // kleine Vorschau für die Liste
   try {
     await txPut('cards', c);
-  } catch (err) {
-    const info = await storageText();
-    if ((c.photo || c.photoBack) && confirm('Speichern fehlgeschlagen. Der App-Speicher ist wohl voll' + info + '.\n\nOK = Karte ohne Bilder speichern\nAbbrechen = nicht speichern (danach ⋯ → „Bilder verkleinern“ ausführen)')) {
-      await txPut('cards', { ...c, photo: null, photoBack: null, thumb: null });
-      alert('Ohne Bilder gespeichert. Mit ⋯ → „Bilder verkleinern“ schaffst du Platz und kannst die Bilder später neu hinzufügen.');
-      return;
+    return;
+  } catch (err0) {
+    let err = err0;
+    // Speicher knapp: Bilder dieser Karte automatisch stärker verkleinern und noch einmal versuchen
+    if (isQuota(err) && (c.photo || c.photoBack)) {
+      try {
+        const n = { ...c };
+        for (const k of ['photo', 'photoBack']) if (n[k]) n[k] = await recode(n[k], 560, 0.6).catch(() => n[k]);
+        n.thumb = n.photo ? await makeThumb(n.photo).catch(() => null) : null;
+        await txPut('cards', n);
+        Object.assign(c, n);
+        alert('Gespeichert. Der Speicher ist knapp, deshalb wurden die Bilder dieser Karte stärker verkleinert. Tipp: ⋯ → „Speicher prüfen“.');
+        return;
+      } catch (e2) { err = e2; }
     }
-    alert('Nicht gespeichert' + info + '. Erstelle ein Backup über ⋯ und nutze „Bilder verkleinern“.');
+    const info = await storageText();
+    const why = isQuota(err) ? 'Der App-Speicher ist voll' : 'Unbekannter Fehler';
+    const detail = '\n\nTechnisch: ' + errText(err) + info + ' · ' + (await persistedText());
+    if ((c.photo || c.photoBack) && confirm(why + '.' + detail + '\n\nOK = Karte ohne Bilder speichern\nAbbrechen = nicht speichern (danach ⋯ → „Speicher prüfen“ ausführen)')) {
+      try {
+        await txPut('cards', { ...c, photo: null, photoBack: null, thumb: null });
+        alert('Ohne Bilder gespeichert. Mit ⋯ → „Bilder verkleinern“ schaffst du Platz und kannst die Bilder später neu hinzufügen.');
+        return;
+      } catch (e3) { err = e3; }
+    }
+    alert('Nicht gespeichert. ' + errText(err) + info + '. Erstelle ein Backup über ⋯ und nutze „Bilder verkleinern“.');
     throw err;
   }
 }
@@ -208,7 +244,7 @@ const delCard = (id) => wrap(store('readwrite').delete(id));
 const sstore = (m) => db.transaction('sets', m).objectStore('sets');
 const getAllSets = () => wrap(sstore('readonly').getAll());
 const putSet = async (s) => {
-  try { await txPut('sets', s); } catch (err) { alert('Set nicht gespeichert, der App-Speicher ist wohl voll' + (await storageText()) + '. Erstelle ein Backup über ⋯ und verkleinere die Bilder.'); throw err; }
+  try { await txPut('sets', s); } catch (err) { alert('Set nicht gespeichert: ' + errText(err) + (await storageText()) + '. Erstelle ein Backup über ⋯ und verkleinere die Bilder.'); throw err; }
 };
 const delSet = (k) => wrap(sstore('readwrite').delete(k));
 
@@ -241,7 +277,7 @@ function shrink(file, max = 800, q = 0.72) {
       c.height = Math.round(img.height * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(u);
-      res(c.toDataURL('image/jpeg', q));
+      res(encodeImg(c, q));
     };
     img.onerror = rej;
     img.src = u;
@@ -397,7 +433,7 @@ function cropCover(srcUrl, onSave, onDone, opt = {}) {
   $('#cvOk').onclick = () => {
     const out = document.createElement('canvas'); out.width = W; out.height = H;
     paint(out.getContext('2d'));
-    const data = out.toDataURL('image/jpeg', 0.82);
+    const data = encodeImg(out, opt.q || 0.8);
     close();
     onSave(data);
   };
@@ -876,16 +912,29 @@ const download = (name, text, type) => {
 };
 $('#menu').onclick = () => $('#dMenu').showModal();
 $('#mClose').onclick = () => $('#dMenu').close();
-async function showStorage() {
+async function showStorage(full) {
   const el = $('#mStore');
   if (!el) return;
   let t = 'Speicher: ' + (await storageText()).replace(/^ \(belegt: /, '').replace(/\)$/, '');
   const pic = cards.filter((c) => c.photo || c.photoBack).length;
-  t += ' · ' + pic + ' Karten mit Bildern';
-  try { t += (await (navigator.storage.persisted && navigator.storage.persisted())) ? ' · dauerhaft geschützt' : ' · nicht dauerhaft geschützt'; } catch {}
+  t += ' · ' + pic + ' Karten mit Bildern · ' + (await persistedText());
+  if (full === true) {
+    const len = (x) => (x ? x.length : 0);
+    const ph = cards.reduce((s, c) => s + len(c.photo) + len(c.photoBack), 0);
+    const th = cards.reduce((s, c) => s + len(c.thumb), 0);
+    const cov = sets.reduce((s, x) => s + len(x.cover) + len(x.coverThumb), 0);
+    let cl = 0;
+    try { cl = sets.reduce((s, x) => s + (x.checklist ? JSON.stringify(x.checklist).length : 0), 0); } catch {}
+    const big = cards.map((c) => ({ n: c.name, l: len(c.photo) + len(c.photoBack) })).sort((x, y) => y.l - x.l).slice(0, 3);
+    t += '\n\nGeschätzte Belegung dieser App:\n• Kartenfotos: ' + mb(ph) + '\n• Listen-Vorschaubilder: ' + mb(th) + '\n• Set-Cover: ' + mb(cov) + '\n• Checklisten: ' + mb(cl) + '\n• Summe: ' + mb(ph + th + cov + cl);
+    if (big.length && big[0].l) t += '\n• Größte Bilder: ' + big.map((b) => b.n + ' (' + mb(b.l) + ')').join(', ');
+    t += '\n\nHinweis: Ist „belegt“ oben deutlich größer als die Summe, belegen andere Seiten derselben Domain (github.io) Speicher. Ist das Handy fast voll, begrenzt Android den Browser-Speicher zusätzlich.';
+  }
+  el.style.whiteSpace = 'pre-line';
   el.textContent = t;
 }
-$('#menu').addEventListener('click', showStorage);
+$('#menu').addEventListener('click', () => showStorage());
+if ($('#mCheck')) $('#mCheck').onclick = () => showStorage(true);
 $('#mShrink').onclick = async () => {
   const b = $('#mShrink');
   const todo = cards.filter((c) => (c.photo && c.photo.length > 80000) || (c.photoBack && c.photoBack.length > 80000));
@@ -1780,7 +1829,7 @@ async function liveShot(L) {
 function finishLive(L, text, code) {
   const v = L.v;
   const g = guideRect(v.videoWidth, v.videoHeight);
-  const photo = frameCanvas(v, g, 900).toDataURL('image/jpeg', 0.8);
+  const photo = encodeImg(frameCanvas(v, g, 900), 0.78);
   const big = frameCanvas(v, g, 3200).toDataURL('image/jpeg', 0.92);
   const idx = L.my.idx;
   stopLive();
@@ -1977,6 +2026,7 @@ $('#q').oninput = render;
 async function reload() { cards = await getAll(); sets = await getAllSets(); render(); }
 (async () => {
   db = await openDb();
+  attachDb();
   await reload();
   requestPersist();
 })();
