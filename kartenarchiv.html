@@ -88,11 +88,13 @@ button.pri{background:linear-gradient(180deg,#f7c551,#e8a921)}
   <div class="bar" style="margin-top:4px">
     <label class="btn" style="margin:0">📷 Kamera<input id="fCam" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="btn" style="margin:0">🖼 Galerie<input id="fGal" type="file" accept="image/*" hidden></label>
+    <button type="button" id="fEditF" hidden>✂️ Bearbeiten</button>
   </div>
   <div class="m" style="margin-top:10px">Rückseite (optional)</div>
   <div class="bar" style="margin-top:4px">
     <label class="btn" style="margin:0">📷 Kamera<input id="fCamB" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="btn" style="margin:0">🖼 Galerie<input id="fGalB" type="file" accept="image/*" hidden></label>
+    <button type="button" id="fEditB" hidden>✂️ Bearbeiten</button>
     <button type="button" id="fBackDel" hidden>Entfernen</button>
   </div>
   <div class="bar">
@@ -243,25 +245,42 @@ function shrink(file, max = 800, q = 0.72) {
 }
 
 /* ---------- Cover-Editor: Zuschneiden, Rand entfernen, einheitlicher Hintergrund (3:2 Querformat) ---------- */
-function cropCover(srcUrl, onSave, onDone) {
-  const W = 900, H = 600;
+const SIZES_CARD = [['Hochformat 5:7', 571, 800], ['Querformat 7:5', 800, 571], ['Quadrat', 700, 700]];
+function cropCover(srcUrl, onSave, onDone, opt = {}) {
+  const sizes = opt.sizes || [['Cover 3:2', 900, 600]];
+  let W = sizes[0][1], H = sizes[0][2], bri = 100, con = 100, ang = 0;
   const dlg = $('#dCrop'), body = $('#cropBody');
   let src = null, trim = null, bg = 'auto', mode = 'auto', s = 1, ox = 0, oy = 0, autoCol = [255, 255, 255], trimOn = true, minZ = 0.2, maxZ = 4;
-  body.innerHTML = `<h3 style="margin:0 0 8px">Cover bearbeiten</h3>
-    <canvas id="cvC" width="${W}" height="${H}" style="width:100%;aspect-ratio:3/2;border-radius:10px;touch-action:none;background:#888;display:block"></canvas>
+  body.innerHTML = `<h3 style="margin:0 0 8px">${opt.title || 'Cover bearbeiten'}</h3>
+    ${sizes.length > 1 ? '<select id="cvAsp" aria-label="Format" style="margin-bottom:8px">' + sizes.map((z, i) => '<option value="' + i + '">' + z[0] + '</option>').join('') + '</select>' : ''}
+    <canvas id="cvC" width="${W}" height="${H}" style="display:block;margin:0 auto;max-width:100%;max-height:46vh;max-height:46dvh;aspect-ratio:${W}/${H};border-radius:10px;touch-action:none;background:#888"></canvas>
     <div class="m" style="margin:6px 0">Mit einem Finger verschieben, mit zwei Fingern oder dem Regler zoomen.</div>
     <input id="cvZ" type="range" min="0" max="1000" value="500" style="width:100%">
-    <div class="bar"><button id="cvFit">Einpassen</button><button id="cvFill">Füllen</button><button id="cvTrim" class="pri">Rand: Auto</button><button id="cvRot">⟳ Drehen</button></div>
+    <div class="bar"><button id="cvFit">Einpassen</button><button id="cvFill">Füllen</button><button id="cvTrim" class="pri">Rand: Auto</button><button id="cvRotL">⟲ 90°</button><button id="cvRot">⟳ 90°</button></div>
+    <div class="m" style="margin-top:6px">Gerade ausrichten: <b id="cvAngT">0°</b></div>
+    <input id="cvAng" type="range" min="-150" max="150" value="0" style="width:100%">
+    <div class="m">Helligkeit <b id="cvBriT">100 %</b></div>
+    <input id="cvBri" type="range" min="50" max="150" value="100" style="width:100%">
+    <div class="m">Kontrast <b id="cvConT">100 %</b></div>
+    <input id="cvCon" type="range" min="50" max="170" value="100" style="width:100%">
+    <div class="bar"><button id="cvReset">Zurücksetzen</button></div>
     <div class="m">Hintergrund:</div>
     <div class="bar" id="cvBg"><button data-b="auto" class="pri">Auto</button><button data-b="#ffffff">Weiß</button><button data-b="#000000">Schwarz</button><button data-b="#808080">Grau</button></div>
     <div class="bar stick"><button class="pri" id="cvOk">Übernehmen</button><button id="cvCancel">Abbrechen</button></div>`;
   const cv = $('#cvC'), ctx = cv.getContext('2d');
   const bgCol = () => (bg === 'auto' ? `rgb(${autoCol.join(',')})` : bg);
-  const draw = () => {
-    ctx.fillStyle = bgCol();
-    ctx.fillRect(0, 0, W, H);
-    if (src && trim) ctx.drawImage(src, trim.x, trim.y, trim.w, trim.h, ox, oy, trim.w * s, trim.h * s);
+  const paint = (g) => {
+    g.fillStyle = bgCol();
+    g.fillRect(0, 0, W, H);
+    if (!(src && trim)) return;
+    g.save();
+    if (bri !== 100 || con !== 100) g.filter = `brightness(${bri}%) contrast(${con}%)`;
+    g.translate(ox + (trim.w * s) / 2, oy + (trim.h * s) / 2);
+    g.rotate((ang * Math.PI) / 180);
+    g.drawImage(src, trim.x, trim.y, trim.w, trim.h, (-trim.w * s) / 2, (-trim.h * s) / 2, trim.w * s, trim.h * s);
+    g.restore();
   };
+  const draw = () => paint(ctx);
   const base = () => ({ fit: Math.min(W / trim.w, H / trim.h), fill: Math.max(W / trim.w, H / trim.h) });
   const center = () => { ox = (W - trim.w * s) / 2; oy = (H - trim.h * s) / 2; };
   const setScale = (ns, cx = W / 2, cy = H / 2) => {
@@ -311,7 +330,7 @@ function cropCover(srcUrl, onSave, onDone) {
     trim = trimOn ? det.rect : { x: 0, y: 0, w: src.width, h: src.height };
     autoCol = det.col;
     const ar = trim.w / trim.h;
-    fit(ar > 1.2 && ar < 1.8 ? 'fill' : 'fit');
+    fit(ar > (W / H) * 0.8 && ar < (W / H) * 1.2 ? 'fill' : 'fit');
   };
   const close = () => { dlg.close(); if (onDone) onDone(); };
   // Gesten
@@ -340,10 +359,28 @@ function cropCover(srcUrl, onSave, onDone) {
   $('#cvFit').onclick = () => fit('fit');
   $('#cvFill').onclick = () => fit('fill');
   $('#cvTrim').onclick = () => { trimOn = !trimOn; $('#cvTrim').textContent = 'Rand: ' + (trimOn ? 'Auto' : 'Aus'); $('#cvTrim').classList.toggle('pri', trimOn); apply(); };
-  $('#cvRot').onclick = () => {
+  const rot90 = (dir) => {
     const c = document.createElement('canvas'); c.width = src.height; c.height = src.width;
-    const x = c.getContext('2d'); x.translate(c.width / 2, c.height / 2); x.rotate(Math.PI / 2); x.drawImage(src, -src.width / 2, -src.height / 2);
+    const x = c.getContext('2d'); x.translate(c.width / 2, c.height / 2); x.rotate((dir * Math.PI) / 2); x.drawImage(src, -src.width / 2, -src.height / 2);
     src = c; apply();
+  };
+  $('#cvRot').onclick = () => rot90(1);
+  $('#cvRotL').onclick = () => rot90(-1);
+  $('#cvAng').oninput = (e) => { ang = e.target.value / 10; $('#cvAngT').textContent = ang.toFixed(1).replace('.', ',') + '°'; draw(); };
+  $('#cvBri').oninput = (e) => { bri = +e.target.value; $('#cvBriT').textContent = bri + ' %'; draw(); };
+  $('#cvCon').oninput = (e) => { con = +e.target.value; $('#cvConT').textContent = con + ' %'; draw(); };
+  $('#cvReset').onclick = () => {
+    bri = con = 100; ang = 0;
+    $('#cvBri').value = $('#cvCon').value = 100; $('#cvAng').value = 0;
+    $('#cvBriT').textContent = $('#cvConT').textContent = '100 %'; $('#cvAngT').textContent = '0°';
+    if (!trimOn) { trimOn = true; $('#cvTrim').textContent = 'Rand: Auto'; $('#cvTrim').classList.add('pri'); }
+    bg = 'auto'; [...$('#cvBg').children].forEach((x) => x.classList.toggle('pri', x.dataset.b === 'auto'));
+    apply();
+  };
+  if ($('#cvAsp')) $('#cvAsp').onchange = (e) => {
+    const z = sizes[+e.target.value]; W = z[1]; H = z[2];
+    cv.width = W; cv.height = H; cv.style.aspectRatio = W + '/' + H;
+    apply();
   };
   $('#cvBg').onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -355,8 +392,7 @@ function cropCover(srcUrl, onSave, onDone) {
   dlg.oncancel = () => { if (onDone) onDone(); };
   $('#cvOk').onclick = () => {
     const out = document.createElement('canvas'); out.width = W; out.height = H;
-    const oc = out.getContext('2d'); oc.fillStyle = bgCol(); oc.fillRect(0, 0, W, H);
-    oc.drawImage(src, trim.x, trim.y, trim.w, trim.h, ox, oy, trim.w * s, trim.h * s);
+    paint(out.getContext('2d'));
     const data = out.toDataURL('image/jpeg', 0.82);
     close();
     onSave(data);
@@ -534,6 +570,8 @@ function updatePrev() {
   $('#fPrevB').hidden = !photoBack;
   if (photoBack) $('#fPrevB').src = photoBack;
   $('#fBackDel').hidden = !photoBack;
+  $('#fEditF').hidden = !photoData;
+  $('#fEditB').hidden = !photoBack;
 }
 async function pickFront(e) {
   const f = e.target.files[0];
@@ -555,6 +593,8 @@ $('#fCam').onchange = pickFront;
 $('#fGal').onchange = pickFront;
 $('#fCamB').onchange = pickBack;
 $('#fGalB').onchange = pickBack;
+$('#fEditF').onclick = () => cropCover(photoData, (d) => { photoData = d; ocrFront = null; updatePrev(); }, null, { sizes: SIZES_CARD, title: 'Vorderseite bearbeiten' });
+$('#fEditB').onclick = () => cropCover(photoBack, (d) => { photoBack = d; ocrBack = null; updatePrev(); }, null, { sizes: SIZES_CARD, title: 'Rückseite bearbeiten' });
 $('#fBackDel').onclick = () => { photoBack = null; ocrBack = null; updatePrev(); };
 
 // Code (Barcode/QR) aus einem Foto lesen, falls der Browser das kann
@@ -739,7 +779,7 @@ function showDetail(id) {
   if (!c) return;
   const q = queryOf(c);
   $('#det').innerHTML = `
-    ${c.photo || c.photoBack ? `<div class="row" style="align-items:flex-start">${c.photo ? `<img class="big" src="${c.photo}" alt="Vorderseite">` : ''}${c.photoBack ? `<img class="big" src="${c.photoBack}" alt="Rückseite">` : ''}</div>` : ''}
+    ${c.photo || c.photoBack ? `<div class="row" style="align-items:flex-start">${c.photo ? `<img class="big" src="${c.photo}" alt="Vorderseite">` : ''}${c.photoBack ? `<img class="big" src="${c.photoBack}" alt="Rückseite">` : ''}</div><div class="bar" style="margin-top:6px">${c.photo ? '<button id="dImgF">✂️ Vorderseite bearbeiten</button>' : ''}${c.photoBack ? '<button id="dImgB">✂️ Rückseite bearbeiten</button>' : ''}</div>` : ''}
     <h3 style="margin:10px 0 2px">${esc(c.name)}</h3>
     <div class="m">${esc([makerOf(c), c.year, c.set, c.number && '#' + c.number, c.variant, c.category, c.condition].filter(Boolean).join(' · '))}</div>
     ${c.code ? `<div class="m">Code: ${esc(c.code)}</div>` : ''}
@@ -760,6 +800,14 @@ function showDetail(id) {
       <button id="dDel" class="dng">Löschen</button>
       <button id="dClose">Schließen</button>
     </div>`;
+  const editPhoto = (field) => cropCover(c[field], async (data) => {
+    c[field] = data;
+    try { await putCard(c); } catch (err) { return; }
+    await reload();
+    showDetail(c.id);
+  }, null, { sizes: SIZES_CARD, title: field === 'photo' ? 'Vorderseite bearbeiten' : 'Rückseite bearbeiten' });
+  if ($('#dImgF')) $('#dImgF').onclick = () => editPhoto('photo');
+  if ($('#dImgB')) $('#dImgB').onclick = () => editPhoto('photoBack');
   bindSales(c);
   const setSold = () => { $('#dSold').href = soldUrl($('#dq').value); $('#dAct').href = activeUrl($('#dq').value); };
   setSold();
