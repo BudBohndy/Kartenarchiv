@@ -546,6 +546,13 @@ function render() {
   document.querySelectorAll('[data-id]').forEach((el) => (el.onclick = () => showDetail(el.dataset.id)));
 }
 
+// Preis-Chips: ein Verkauf (oder Handeingabe) = „Letzter Verkauf“; mehrere Verkäufe = Median und zusätzlich der letzte Verkauf
+function priceChips(c) {
+  if (c.marketPrice == null) return [];
+  const sales = c.marketSrc === 'sales' ? sortedSales(c) : [];
+  if (sales.length >= 2) return [`<span class="chip">Median ${money(c.marketPrice)} (${sales.length})</span>`, `<span class="chip">Letzter Verkauf ${money(sales[0].price)}</span>`];
+  return [`<span class="chip">Letzter Verkauf ${money(c.marketPrice)}</span>`];
+}
 function cardHtml(c) {
   const lc = c.lastCheck;
   const hit = c.wish && lc && c.targetPrice != null && lc.min != null && lc.min <= c.targetPrice;
@@ -554,7 +561,7 @@ function cardHtml(c) {
     c.category && `<span class="chip">${esc(c.category)}</span>`,
     c.condition && `<span class="chip">${esc(c.condition)}</span>`,
     !c.wish && c.qty > 1 && `<span class="chip">×${c.qty}</span>`,
-    c.marketPrice != null && `<span class="chip">Letzter Verkauf ${money(c.marketPrice)}</span>`,
+    ...priceChips(c),
     lc && `<span class="chip ${hit ? 'hit' : ''}">eBay: ${lc.n} Angebote${lc.min != null ? ' ab ' + money(lc.min, lc.cur) : ''}</span>`,
   ].filter(Boolean).join('');
   return `<div class="card" data-id="${c.id}">${c.photo ? `<img src="${c.thumb || c.photo}" alt="" loading="lazy">` : '<div class="ph"></div>'}
@@ -776,13 +783,20 @@ $('#form').onsubmit = async (e) => {
 
 // ---------- Verkäufe (abgelaufene Auktionen) -> Marktwert ----------
 const itemNo = (u) => ((String(u || '').match(/\/itm\/(?:[^\/?#]*\/)?(\d{9,})/) || String(u || '').match(/[?&]item=(\d{9,})/) || [])[1]) || '';
-const latestSales = (c) => [...(c.sales || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.at - a.at).slice(0, 3);
-// Marktwert = Durchschnitt der letzten drei Verkäufe (nach Datum); ohne Verkäufe bleibt ein selbst eingetragener Wert unberührt
+const sortedSales = (c) => [...(c.sales || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.at - a.at);
+const latestSales = (c) => sortedSales(c).slice(0, 1);
+const medianOf = (arr) => {
+  const s = arr.map(Number).filter((x) => isFinite(x)).sort((x, y) => x - y);
+  if (!s.length) return null;
+  const m = s.length >> 1;
+  return Math.round((s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) * 100) / 100;
+};
+// Marktwert = Median aller eingetragenen Verkäufe (bei nur einem Verkauf dessen Preis); ohne Verkäufe bleibt ein selbst eingetragener Wert unberührt
 function applySales(c) {
-  const last = latestSales(c);
-  if (last.length) {
-    c.marketPrice = Math.round((last.reduce((t, x) => t + x.price, 0) / last.length) * 100) / 100;
-    c.marketDate = last[0].date;
+  const all = sortedSales(c);
+  if (all.length) {
+    c.marketPrice = medianOf(all.map((x) => x.price));
+    c.marketDate = all[0].date;
     c.marketSrc = 'sales';
   } else if (c.marketSrc === 'sales') {
     c.marketPrice = null;
@@ -794,9 +808,9 @@ function salesHtml(c) {
   const last = new Set(latestSales(c).map((x) => x.id));
   const all = [...(c.sales || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.at - a.at);
   const today = new Date().toISOString().slice(0, 10);
-  const rows = all.map((x) => `<div class="off" style="align-items:center"><span>${last.has(x.id) ? '●' : '○'} ${esc(x.date)}${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">eBay${x.item ? ' #' + esc(x.item) : ''} ↗</a>` : ''}</span><span><b>${money(x.price)}</b> <button type="button" data-delsale="${esc(x.id)}" title="Entfernen" class="sale-x">✕</button></span></div>`).join('');
+  const rows = all.map((x) => `<div class="off" style="align-items:center"><span>${last.has(x.id) && all.length > 1 ? '★ ' : ''}${esc(x.date)}${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">eBay${x.item ? ' #' + esc(x.item) : ''} ↗</a>` : ''}</span><span><b>${money(x.price)}</b> <button type="button" data-delsale="${esc(x.id)}" title="Entfernen" class="sale-x">✕</button></span></div>`).join('');
   return `<div style="margin-top:12px"><b>Verkäufe (abgelaufene eBay-Auktionen)</b>
-    <div class="m">${all.length ? '● = zählt für den Marktwert (Ø der letzten ' + last.size + ' Verkäufe)' : 'Trage hier Verkaufspreise ein. Der Marktwert wird dann aus den letzten drei Verkäufen berechnet.'}</div>
+    <div class="m">${all.length > 1 ? 'Alle Verkäufe zählen für den Median · ★ = letzter Verkauf' : all.length ? 'Ein Verkauf: sein Preis gilt als „Letzter Verkauf“. Ab zwei Verkäufen wird der Median aller Verkäufe berechnet.' : 'Trage hier Verkaufspreise ein. Bei mehreren Verkäufen wird der Median berechnet und der letzte Verkauf zusätzlich angezeigt.'}</div>
     ${rows}
     <input id="sUrl" placeholder="Link zur abgelaufenen Auktion (optional)" inputmode="url">
     <div class="row"><div><label>Verkaufspreis (€)</label><input id="sPrice" type="number" step="0.01" min="0"></div><div><label>Verkauft am</label><input id="sDate" type="date" value="${today}"></div></div>
@@ -832,7 +846,7 @@ function showDetail(id) {
     <div class="m">${esc([makerOf(c), c.year, c.set, c.number && '#' + c.number, c.variant, c.category, c.condition].filter(Boolean).join(' · '))}</div>
     ${c.code ? `<div class="m">Code: ${esc(c.code)}</div>` : ''}
     <div class="m">${c.wish ? 'Wunschpreis: ' + money(c.targetPrice) : `Anzahl ${c.qty} · Kaufpreis ${money(c.buyPrice)}`}</div>
-    ${c.marketPrice != null ? `<div>Letzter Verkauf: <b>${money(c.marketPrice)}</b> <span class="m">(${c.marketSrc === 'sales' ? 'Ø der letzten ' + latestSales(c).length + ' Verkäufe, ' : ''}Stand ${esc(c.marketDate)})</span></div>` : '<div class="m">Noch kein Marktpreis (Verkäufe unten eintragen oder über „Bearbeiten“).</div>'}
+    ${c.marketPrice != null ? (c.marketSrc === 'sales' && (c.sales || []).length >= 2 ? `<div>Median: <b>${money(c.marketPrice)}</b> <span class="m">(aller ${(c.sales || []).length} Verkäufe)</span></div><div>Letzter Verkauf: <b>${money(sortedSales(c)[0].price)}</b> <span class="m">(${esc(sortedSales(c)[0].date)})</span></div>` : `<div>Letzter Verkauf: <b>${money(c.marketPrice)}</b> <span class="m">(Stand ${esc(c.marketDate)})</span></div>`) : '<div class="m">Noch kein Marktpreis (Verkäufe unten eintragen oder über „Bearbeiten“).</div>'}
     ${salesHtml(c)}
     ${c.notes ? `<p>${esc(c.notes)}</p>` : ''}
     <label>eBay-Suchbegriff</label><input id="dq" value="${esc(q)}">
@@ -2028,6 +2042,18 @@ async function reload() { cards = await getAll(); sets = await getAllSets(); ren
   db = await openDb();
   attachDb();
   await reload();
+  // Einmalig: bisherige Durchschnittswerte aus Verkäufen auf Median umstellen
+  try {
+    let changed = false;
+    for (const c of cards) {
+      if (c.marketSrc === 'sales' && (c.sales || []).length) {
+        const before = c.marketPrice;
+        applySales(c);
+        if (c.marketPrice !== before) { await txPut('cards', c); changed = true; }
+      }
+    }
+    if (changed) render();
+  } catch (e) {}
   requestPersist();
 })();
 
