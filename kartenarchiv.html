@@ -119,6 +119,10 @@ button.pri{background:linear-gradient(180deg,#f7c551,#e8a921)}
   <div class="row"><div><label>Kaufpreis (€)</label><input id="fBuy" type="number" step="0.01"></div><div><label>Wunschpreis (€)</label><input id="fTarget" type="number" step="0.01"></div></div>
   <div class="row"><div><label>Marktpreis (€, wird bei eingetragenen Verkäufen automatisch berechnet)</label><input id="fMkt" type="number" step="0.01"></div><div><label>Stand</label><input id="fMktDate" type="date"></div></div>
   <div id="fSales"></div>
+  <div style="margin-top:12px"><b>eBay &amp; Preise</b>
+    <label>eBay-Suchbegriff</label><input id="fq" autocomplete="off">
+    <div class="bar"><a class="btn" id="fAct" target="_blank" rel="noopener">Aktive Angebote ↗</a><a class="btn" id="fSold" target="_blank" rel="noopener">Letzte Verkäufe ↗</a><a class="btn" id="fCl" href="https://www.cardladder.com/" target="_blank" rel="noopener">Card Ladder ↗</a></div>
+    <div id="fRes" class="m" style="margin-top:8px"></div></div>
   <label>Notizen</label><textarea id="fNotes"></textarea>
   <div class="bar stick"><button class="pri" value="save">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
 </form></dialog>
@@ -603,6 +607,10 @@ function openForm(c, pre) {
   $('#fMktDate').value = v.marketDate || '';
   $('#fMkt').readOnly = $('#fMktDate').readOnly = false;
   delete $('#fMkt').dataset.derived;
+  formCheck = c && c.lastCheck ? c.lastCheck : null;
+  fqTouched = false;
+  syncQuery();
+  showFormCheck();
   salesDraft = c && c.sales ? c.sales.map((x) => ({ ...x })) : [];
   renderFormSales();
   if ($('#fMkt').dataset.derived !== '1' && c && c.marketSrc === 'sales' && salesDraft.length === 0) { $('#fMkt').value = ''; }
@@ -781,6 +789,7 @@ $('#form').onsubmit = async (e) => {
     photo: photoData,
     photoBack,
     sales: salesDraft,
+    lastCheck: formCheck,
   });
   applySales(c);
   await putCard(c);
@@ -820,10 +829,44 @@ function salesHtml(c) {
   return `<div style="margin-top:12px"><b>Verkäufe (abgelaufene eBay-Auktionen)</b>
     <div class="m">${all.length > 1 ? 'Alle Verkäufe zählen für den Median · ★ = letzter Verkauf' : all.length ? 'Ein Verkauf: sein Preis gilt als „Letzter Verkauf“. Ab zwei Verkäufen wird der Median aller Verkäufe berechnet.' : 'Trage hier Verkaufspreise ein. Bei mehreren Verkäufen wird der Median berechnet und der letzte Verkauf zusätzlich angezeigt.'}</div>
     ${rows}
-    <input id="sUrl" placeholder="Link zur abgelaufenen Auktion (optional)" inputmode="url">
+    <input id="sLink" placeholder="Link zur abgelaufenen Auktion (optional)" inputmode="url">
     <div class="row"><div><label>Verkaufspreis (€)</label><input id="sPrice" type="number" step="0.01" min="0"></div><div><label>Verkauft am</label><input id="sDate" type="date" value="${today}"></div></div>
     <div class="bar"><button id="sAdd" type="button">+ Verkauf hinzufügen</button></div></div>`;
 }
+// eBay-Suche im Bearbeiten-Formular (Ergebnis wird erst mit „Speichern“ an der Karte abgelegt)
+let formCheck = null;
+let fqTouched = false;
+const formQuery = () => queryOf({ year: $('#fYear').value.trim(), set: $('#fSet').value.trim(), name: $('#fName').value.trim(), number: $('#fNum').value.trim(), variant: $('#fVar').value.trim() });
+function syncQuery() {
+  if (!fqTouched) $('#fq').value = formQuery();
+  $('#fSold').href = soldUrl($('#fq').value);
+  if ($('#fAct')) $('#fAct').href = activeUrl($('#fq').value);
+}
+function showFormCheck() {
+  $('#fRes').textContent = formCheck ? `Zuletzt ${new Date(formCheck.at).toLocaleString('de-DE')}: ${formCheck.n} Angebote${formCheck.min != null ? ', ab ' + money(formCheck.min, formCheck.cur) : ''}` : '';
+}
+['#fYear', '#fSet', '#fName', '#fNum', '#fVar'].forEach((id) => $(id).addEventListener('input', syncQuery));
+$('#fq').addEventListener('input', () => { fqTouched = true; syncQuery(); });
+// Card Ladder bietet keine feste Such-URL: Suchbegriff wird beim Antippen kopiert, dort einfügen.
+$('#fCl').onclick = () => { try { navigator.clipboard.writeText($('#fq').value); } catch {} };
+if ($('#fLoad')) $('#fLoad').onclick = async () => {
+  const out = $('#fRes');
+  if (!$('#fq').value.trim()) { out.textContent = 'Bitte zuerst einen Suchbegriff eintragen.'; return; }
+  out.textContent = 'Lade …';
+  try {
+    const r = await ebaySearch($('#fq').value);
+    const s = stats(r.items);
+    formCheck = { ...s, at: Date.now() };
+    out.innerHTML = r.items.length
+      ? `<b>${r.total} Angebote</b> · günstigster ${money(s.min, s.cur)} · Median ${money(s.med, s.cur)}<br><span class="m">Das sind Angebotspreise, keine Verkaufspreise. Das Ergebnis wird mit „Speichern“ übernommen.</span>` +
+        r.items.slice(0, 8).map((i) => `<div class="off"><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title)}<br><span class="m">${esc(i.condition)} ${esc(i.format)}</span></a><b>${money(i.price, i.currency)}</b></div>`).join('')
+      : 'Keine aktiven Angebote gefunden.';
+  } catch (e) {
+    out.textContent = 'Fehler: ' + e.message;
+  }
+};
+$('#fq').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); if ($('#fLoad')) $('#fLoad').click(); } });
+
 // Verkäufe werden im Bearbeiten-Formular gepflegt (Entwurf, wird erst mit „Speichern“ übernommen)
 let salesDraft = [];
 function renderFormSales() {
@@ -843,7 +886,7 @@ function renderFormSales() {
   }
   const add = () => {
     const price = parseFloat(String($('#sPrice').value).replace(',', '.'));
-    const url = $('#sUrl').value.trim();
+    const url = $('#sLink').value.trim();
     if (!(price > 0)) return alert('Bitte den Verkaufspreis eintragen.');
     if (url && !/^https?:\/\//i.test(url)) return alert('Der Link muss mit https:// beginnen.');
     const item = itemNo(url);
@@ -852,7 +895,7 @@ function renderFormSales() {
     renderFormSales();
   };
   $('#sAdd').onclick = add;
-  [$('#sUrl'), $('#sPrice'), $('#sDate')].forEach((el) => el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } }));
+  [$('#sLink'), $('#sPrice'), $('#sDate')].forEach((el) => el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } }));
   box.querySelectorAll('[data-delsale]').forEach((b) => (b.onclick = () => {
     if (!confirm('Diesen Verkauf entfernen?')) return;
     salesDraft = salesDraft.filter((x) => x.id !== b.dataset.delsale);
@@ -864,7 +907,6 @@ function renderFormSales() {
 function showDetail(id) {
   const c = cards.find((x) => x.id === id);
   if (!c) return;
-  const q = queryOf(c);
   $('#det').innerHTML = `
     ${c.photo || c.photoBack ? `<div class="pics">${c.photo ? `<img class="pic" src="${c.photo}" alt="Vorderseite">` : ''}${c.photoBack ? `<img class="pic" src="${c.photoBack}" alt="Rückseite">` : ''}</div>` : ''}
     <h3 style="margin:10px 0 2px">${esc(c.name)}</h3>
@@ -874,13 +916,7 @@ function showDetail(id) {
     ${c.marketPrice != null ? (c.marketSrc === 'sales' && (c.sales || []).length >= 2 ? `<div>Median: <b>${money(c.marketPrice)}</b> <span class="m">(aller ${(c.sales || []).length} Verkäufe)</span></div><div>Letzter Verkauf: <b>${money(sortedSales(c)[0].price)}</b> <span class="m">(${esc(sortedSales(c)[0].date)})</span></div>` : `<div>Letzter Verkauf: <b>${money(c.marketPrice)}</b> <span class="m">(Stand ${esc(c.marketDate)})</span></div>`) : '<div class="m">Noch kein Marktpreis (Verkäufe unten eintragen oder über „Bearbeiten“).</div>'}
     ${(c.sales || []).length ? `<div class="m">${(c.sales || []).length} ${(c.sales || []).length > 1 ? 'Verkäufe' : 'Verkauf'} eingetragen · zum Ändern „Bearbeiten“</div>` : ''}
     ${c.notes ? `<p>${esc(c.notes)}</p>` : ''}
-    <label>eBay-Suchbegriff</label><input id="dq" value="${esc(q)}">
-    <div class="bar">
-      <a class="btn" id="dAct" target="_blank" rel="noopener">Aktive Angebote ↗</a>
-      <a class="btn" id="dSold" target="_blank" rel="noopener">Verkaufte Artikel ↗</a>
-      <a class="btn" id="dCl" href="https://www.cardladder.com/" target="_blank" rel="noopener">Card Ladder ↗</a>
-    </div>
-    <div id="dRes" class="m" style="margin-top:8px">${c.lastCheck ? `Zuletzt ${new Date(c.lastCheck.at).toLocaleString('de-DE')}: ${c.lastCheck.n} Angebote${c.lastCheck.min != null ? ', ab ' + money(c.lastCheck.min, c.lastCheck.cur) : ''}` : ''}</div>
+    ${c.lastCheck ? `<div class="m">eBay zuletzt ${new Date(c.lastCheck.at).toLocaleString('de-DE')}: ${c.lastCheck.n} Angebote${c.lastCheck.min != null ? ', ab ' + money(c.lastCheck.min, c.lastCheck.cur) : ''} · Suche und Links unter „Bearbeiten“</div>` : ''}
     <div class="bar stick">
       <button id="dEdit">Bearbeiten</button>
       <button id="dMove">${c.wish ? 'In Sammlung verschieben' : 'Auf Wunschliste'}</button>
@@ -888,33 +924,11 @@ function showDetail(id) {
       <button id="dClose">Schließen</button>
     </div>`;
   layoutPics($('#det .pics'));
-  const setSold = () => { $('#dSold').href = soldUrl($('#dq').value); $('#dAct').href = activeUrl($('#dq').value); };
-  setSold();
-  $('#dq').oninput = setSold;
-  // Card Ladder bietet keine feste Such-URL: Suchbegriff wird beim Antippen kopiert, dort einfügen.
-  $('#dCl').onclick = () => { try { navigator.clipboard.writeText($('#dq').value); } catch {} };
   $('#dClose').onclick = () => $('#dDet').close();
   $('#dEdit').onclick = () => { $('#dDet').close(); openForm(c); };
   $('#dMove').onclick = async () => { c.wish = !c.wish; await putCard(c); $('#dDet').close(); reload(); };
   $('#dDel').onclick = async () => {
     if (confirm('Karte wirklich löschen?')) { await delCard(c.id); $('#dDet').close(); reload(); }
-  };
-  if ($('#dLoad')) $('#dLoad').onclick = async () => {
-    const out = $('#dRes');
-    out.textContent = 'Lade …';
-    try {
-      const r = await ebaySearch($('#dq').value);
-      const s = stats(r.items);
-      c.lastCheck = { ...s, at: Date.now() };
-      await putCard(c);
-      out.innerHTML = r.items.length
-        ? `<b>${r.total} Angebote</b> · günstigster ${money(s.min, s.cur)} · Median ${money(s.med, s.cur)}<br><span class="m">Das sind Angebotspreise, keine Verkaufspreise.</span>` +
-          r.items.slice(0, 8).map((i) => `<div class="off"><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title)}<br><span class="m">${esc(i.condition)} ${esc(i.format)}</span></a><b>${money(i.price, i.currency)}</b></div>`).join('')
-        : 'Keine aktiven Angebote gefunden.';
-      reload(false);
-    } catch (e) {
-      out.textContent = 'Fehler: ' + e.message;
-    }
   };
   if (!$('#dDet').open) {
     $('#dDet').showModal();
