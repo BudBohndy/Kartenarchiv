@@ -160,6 +160,7 @@ header{padding-top:10px!important}
   <div style="margin-top:12px"><b>eBay &amp; Preise</b>
     <label>eBay-Suchbegriff</label><input id="fq" autocomplete="off">
     <div class="bar"><a class="btn" id="fAct" target="_blank" rel="noopener">Aktive Angebote ↗</a><a class="btn" id="fSold" target="_blank" rel="noopener">Letzte Verkäufe ↗</a><a class="btn" id="fCl" href="https://www.cardladder.com/" target="_blank" rel="noopener">Card Ladder ↗</a></div>
+    <label>Weitere Quellen</label><div class="bar" id="fSrc"></div>
     <div id="fRes" class="m" style="margin-top:8px"></div></div>
   <label>Notizen</label><textarea id="fNotes"></textarea>
   <div class="bar stick"><button class="pri" value="save">Speichern</button><button value="cancel" formnovalidate>Abbrechen</button></div>
@@ -174,6 +175,9 @@ header{padding-top:10px!important}
 <dialog id="dMenu"><div>
   <b>Einstellungen & Daten</b>
   <p class="m">Deine Daten liegen nur in diesem Browser. Mache regelmäßig ein Backup.</p>
+  <label>Weitere Preisquellen (eine pro Zeile: Name | Adresse, <code>{q}</code> = Suchbegriff)</label>
+  <textarea id="srcEdit" rows="6" spellcheck="false" autocapitalize="off"></textarea>
+  <div class="bar"><button id="srcReset" type="button">Quellen zurücksetzen</button></div>
   <div class="bar"><button id="xJson">Backup (JSON)</button><button id="xCsv">Export (CSV)</button>
   <label class="btn" style="margin:0">Backup laden<input id="iJson" type="file" accept="application/json" hidden></label></div>
   <div class="m" id="mStore" style="margin-top:12px">Speicher wird geprüft …</div>
@@ -975,10 +979,23 @@ function salesHtml(c) {
 let formCheck = null;
 let fqTouched = false;
 const formQuery = () => queryOf({ year: $('#fYear').value.trim(), set: $('#fSet').value.trim(), name: $('#fName').value.trim(), number: $('#fNum').value.trim(), variant: $('#fVar').value.trim() });
+// Weitere Preisquellen: Standardliste, im Menü änderbar (localStorage 'srcList'). Ohne {q} in der Adresse wird der Suchbegriff beim Antippen kopiert.
+const SRC_DEFAULT = ['Google | https://www.google.com/search?q={q}', 'Kleinanzeigen | https://www.kleinanzeigen.de/s-suchanfrage.html?keywords={q}', 'Vinted | https://www.vinted.de/catalog?search_text={q}', '130point | https://130point.com/sales/', 'COMC | https://www.comc.com/', 'Cardmarket | https://www.cardmarket.com/', 'Courtyard | https://courtyard.io/'].join('\n');
+function srcText() { try { const t = localStorage.getItem('srcList'); if (t != null) return t; } catch (err) {} return SRC_DEFAULT; }
+function srcItems() {
+  return srcText().split('\n').map((l) => { const i = l.indexOf('|'); return i < 0 ? null : { n: l.slice(0, i).trim(), u: l.slice(i + 1).trim() }; }).filter((s) => s && s.n && /^https?:\/\//i.test(s.u));
+}
+function renderSrc() {
+  const q = $('#fq').value;
+  $('#fSrc').innerHTML = srcItems().map((s, i) => `<a class="btn" data-src="${i}" target="_blank" rel="noopener" href="${esc(s.u.includes('{q}') ? s.u.replace(/\{q\}/g, encodeURIComponent(q)) : s.u)}">${esc(s.n)} ↗</a>`).join('') || '<span class="m">Keine Quellen – im Menü ⚙ eintragen.</span>';
+  const items = srcItems();
+  document.querySelectorAll('#fSrc [data-src]').forEach((el) => (el.onclick = () => { if (!items[+el.dataset.src].u.includes('{q}')) { try { navigator.clipboard.writeText($('#fq').value); } catch (err) {} } }));
+}
 function syncQuery() {
   if (!fqTouched) $('#fq').value = formQuery();
   $('#fSold').href = soldUrl($('#fq').value);
   if ($('#fAct')) $('#fAct').href = activeUrl($('#fq').value);
+  renderSrc();
 }
 function showFormCheck() {
   $('#fRes').textContent = formCheck ? `Zuletzt ${new Date(formCheck.at).toLocaleString('de-DE')}: ${formCheck.n} Angebote${formCheck.min != null ? ', ab ' + money(formCheck.min, formCheck.cur) : ''}` : '';
@@ -1102,6 +1119,9 @@ const download = (name, text, type) => {
 };
 $('#menu').onclick = () => $('#dMenu').showModal();
 $('#mClose').onclick = () => $('#dMenu').close();
+$('#srcEdit').value = srcText();
+$('#srcEdit').addEventListener('input', () => { try { localStorage.setItem('srcList', $('#srcEdit').value); } catch (err) {} });
+$('#srcReset').onclick = () => { $('#srcEdit').value = SRC_DEFAULT; try { localStorage.removeItem('srcList'); } catch (err) {} };
 async function showStorage(full) {
   const el = $('#mStore');
   if (!el) return;
