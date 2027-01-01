@@ -126,6 +126,7 @@ header{padding-top:10px!important}
 
 <dialog id="dForm"><form method="dialog" id="form">
   <b id="fTitle">Karte</b>
+  <div class="bar" id="fScanRow" style="margin-top:8px"><button type="button" class="pri" id="fScanLive">🎥 Karte live scannen</button></div>
   <div class="m" style="margin-top:8px">Vorderseite</div>
   <div class="bar" style="margin-top:4px">
     <label class="btn" style="margin:0">📷 Kamera<input id="fCam" type="file" accept="image/*" capture="environment" hidden></label>
@@ -731,6 +732,7 @@ function openForm(c, pre) {
   photoBack = c ? c.photoBack || null : (pre && pre.photoBack) || null;
   ocrFront = null;
   ocrBack = null;
+  $('#fScanRow').style.display = c ? 'none' : '';
   $('#fTitle').textContent = c ? 'Karte bearbeiten' : view === 'wish' ? 'Neuer Wunsch' : 'Neue Karte';
   const v = c || pre || {};
   $('#fName').value = v.name || '';
@@ -2285,6 +2287,7 @@ $('#nSets').onclick = goTo('sets');
 $('#nStats').onclick = goTo('stats');
 $('#add').onclick = () => openForm(null);
 $('#scanBtn').onclick = openScan;
+$('#fScanLive').onclick = () => { $('#dForm').close(); openScan(); };
 $('#q').oninput = () => { if (view === 'stats') view = 'coll'; render(); };
 async function reload() { cards = await getAll(); sets = await getAllSets(); render(); }
 (async () => {
