@@ -129,13 +129,13 @@ header{padding-top:10px!important}
   <div class="bar" id="fScanRow" style="margin-top:8px"><button type="button" class="pri" id="fScanLive">🎥 Karte live scannen</button></div>
   <div class="m" style="margin-top:8px">Vorderseite</div>
   <div class="bar" style="margin-top:4px">
-    <label class="btn" style="margin:0">📷 Kamera<input id="fCam" type="file" accept="image/*" capture="environment" hidden></label>
+    <button type="button" id="fShot">📷 Kamera</button><input id="fCam" type="file" accept="image/*" capture="environment" hidden>
     <label class="btn" style="margin:0">🖼 Galerie<input id="fGal" type="file" accept="image/*" hidden></label>
     <button type="button" id="fEditF" hidden>✂️ Bearbeiten</button>
   </div>
   <div class="m" style="margin-top:10px">Rückseite (optional)</div>
   <div class="bar" style="margin-top:4px">
-    <label class="btn" style="margin:0">📷 Kamera<input id="fCamB" type="file" accept="image/*" capture="environment" hidden></label>
+    <button type="button" id="fShotB">📷 Kamera</button><input id="fCamB" type="file" accept="image/*" capture="environment" hidden>
     <label class="btn" style="margin:0">🖼 Galerie<input id="fGalB" type="file" accept="image/*" hidden></label>
     <button type="button" id="fEditB" hidden>✂️ Bearbeiten</button>
     <button type="button" id="fBackDel" hidden>Entfernen</button>
@@ -171,6 +171,7 @@ header{padding-top:10px!important}
 
 <dialog id="dSet"><div id="setBody"></div></dialog>
 <dialog id="dCrop"><div id="cropBody"></div></dialog>
+<dialog id="dShot"><div id="shotBody"></div></dialog>
 <dialog id="dScan"><div id="scanBody"></div></dialog>
 
 <dialog id="dMenu"><div>
@@ -786,22 +787,108 @@ function updatePrev() {
   $('#fEditF').hidden = !photoData;
   $('#fEditB').hidden = !photoBack;
 }
+async function setFront(f) {
+  photoData = await shrink(f);
+  ocrFront = await shrink(f, 2000, 0.92);
+  updatePrev();
+}
+async function setBack(f) {
+  photoBack = await shrink(f);
+  ocrBack = await shrink(f, 2000, 0.92);
+  updatePrev();
+}
 async function pickFront(e) {
   const f = e.target.files[0];
   if (!f) return;
-  photoData = await shrink(f);
-  ocrFront = await shrink(f, 2000, 0.92);
   e.target.value = '';
-  updatePrev();
+  await setFront(f);
 }
 async function pickBack(e) {
   const f = e.target.files[0];
   if (!f) return;
-  photoBack = await shrink(f);
-  ocrBack = await shrink(f, 2000, 0.92);
   e.target.value = '';
-  updatePrev();
+  await setBack(f);
 }
+
+// Eigene Kamera mit Raster: Rahmen im Kartenformat + Drittel-Linien, das Foto wird exakt auf den Rahmen zugeschnitten
+let shotStream = null;
+function stopShot() {
+  try { shotStream && shotStream.getTracks().forEach((t) => t.stop()); } catch (err) {}
+  shotStream = null;
+}
+$('#dShot').addEventListener('close', stopShot);
+async function openShot(title, onFile, fallback) {
+  let asp = 'p';
+  try { asp = localStorage.getItem('shotAsp') || 'p'; } catch (err) {}
+  const RATIO = { p: 5 / 7, l: 7 / 5, s: 1 };
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return fallback();
+  $('#shotBody').innerHTML = `<h3 style="margin:0 0 8px">${esc(title)}</h3>
+    <div class="bar" style="margin:0 0 8px"><button type="button" data-asp="p">Hochformat</button><button type="button" data-asp="l">Querformat</button><button type="button" data-asp="s">Quadrat</button></div>
+    <div id="shWrap" style="position:relative;overflow:hidden;border-radius:10px;background:#000;aspect-ratio:3/4"><video id="shVideo" playsinline muted autoplay style="width:100%;height:100%;display:block;object-fit:contain"></video>
+    <div id="shGuide" style="position:absolute;border:2px solid var(--acc);border-radius:4px;box-shadow:0 0 0 999px rgba(0,0,0,.5);box-sizing:border-box;background:linear-gradient(90deg,transparent 33.2%,rgba(255,255,255,.45) 33.3%,transparent 33.5%,transparent 66.5%,rgba(255,255,255,.45) 66.6%,transparent 66.8%),linear-gradient(0deg,transparent 33.2%,rgba(255,255,255,.45) 33.3%,transparent 33.5%,transparent 66.5%,rgba(255,255,255,.45) 66.6%,transparent 66.8%)"></div></div>
+    <div class="m" id="shMsg" style="margin:8px 0">Karte so in den Rahmen legen, dass sie ihn ausfüllt. Das Foto wird genau auf den Rahmen zugeschnitten.</div>
+    <div class="bar stick"><button class="pri" id="shSnap" type="button">📸 Aufnehmen</button><button id="shTorch" type="button" style="display:none">🔦 Licht</button><button id="shClose" type="button">Abbrechen</button></div>`;
+  const v = $('#shVideo');
+  const guide = () => {
+    const vw = v.videoWidth || 3, vh = v.videoHeight || 4, r = RATIO[asp];
+    let h = vh * 0.92, w = h * r;
+    if (w > vw * 0.94) { w = vw * 0.94; h = w / r; }
+    return { x: (vw - w) / 2, y: (vh - h) / 2, w, h, vw, vh };
+  };
+  const place = () => {
+    const g = guide();
+    if (v.videoWidth) $('#shWrap').style.aspectRatio = g.vw + ' / ' + g.vh;
+    const s = $('#shGuide').style;
+    s.left = (g.x / g.vw) * 100 + '%';
+    s.top = (g.y / g.vh) * 100 + '%';
+    s.width = (g.w / g.vw) * 100 + '%';
+    s.height = (g.h / g.vh) * 100 + '%';
+    document.querySelectorAll('#shotBody [data-asp]').forEach((b) => b.classList.toggle('pri', b.dataset.asp === asp));
+  };
+  document.querySelectorAll('#shotBody [data-asp]').forEach((b) => (b.onclick = () => {
+    asp = b.dataset.asp;
+    try { localStorage.setItem('shotAsp', asp); } catch (err) {}
+    place();
+  }));
+  $('#shClose').onclick = () => $('#dShot').close();
+  place();
+  $('#dShot').showModal();
+  try {
+    shotStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (err) {
+    $('#dShot').close();
+    return fallback();
+  }
+  if (!$('#dShot').open) { stopShot(); return; }
+  v.srcObject = shotStream;
+  v.onloadedmetadata = place;
+  try { await v.play(); } catch (err) {}
+  place();
+  try {
+    const tr = shotStream.getVideoTracks()[0];
+    const caps = (tr.getCapabilities && tr.getCapabilities()) || {};
+    if (caps.focusMode && caps.focusMode.includes('continuous')) await tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+    if (caps.torch) {
+      $('#shTorch').style.display = '';
+      let on = false;
+      $('#shTorch').onclick = async () => { on = !on; try { await tr.applyConstraints({ advanced: [{ torch: on }] }); } catch (err) {} };
+    }
+  } catch (err) {}
+  $('#shSnap').onclick = async () => {
+    if (!v.videoWidth) return;
+    const g = guide();
+    const k = Math.min(1, 3200 / Math.max(g.w, g.h));
+    const c = document.createElement('canvas');
+    c.width = Math.round(g.w * k);
+    c.height = Math.round(g.h * k);
+    c.getContext('2d').drawImage(v, g.x, g.y, g.w, g.h, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
+    $('#dShot').close();
+    if (blob) await onFile(blob);
+  };
+}
+$('#fShot').onclick = () => openShot('Vorderseite aufnehmen', setFront, () => $('#fCam').click());
+$('#fShotB').onclick = () => openShot('Rückseite aufnehmen', setBack, () => $('#fCamB').click());
 $('#fCam').onchange = pickFront;
 $('#fGal').onchange = pickFront;
 $('#fCamB').onchange = pickBack;
